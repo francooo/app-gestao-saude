@@ -238,6 +238,20 @@ async function atualizar(
     if (!prof) return fail(res, 404, API_ERROR.INTERNAL_ERROR);
   }
 
+  // Trocar a pessoa: so para alguem ATIVO desta mesma conta. Uma pessoa
+  // removida da familia nao recebe remedio, e um id de outra conta e 404,
+  // como nos outros donos.
+  const novaPessoa =
+    body.profileId !== undefined && body.profileId !== atual.profileId ? body.profileId : null;
+  if (novaPessoa) {
+    const [perfil] = await db
+      .select({ id: profiles.id })
+      .from(profiles)
+      .where(and(eq(profiles.id, novaPessoa), eq(profiles.userId, userId), eq(profiles.isActive, true)))
+      .limit(1);
+    if (!perfil) return fail(res, 404, API_ERROR.INTERNAL_ERROR);
+  }
+
   // Os horarios atuais sao necessarios para validar um PATCH que muda o tipo
   // de agendamento sem reenviar os horarios.
   const horariosAtuais = await db
@@ -281,11 +295,30 @@ async function atualizar(
   if (body.prescriberId !== undefined) mudancas.prescriberId = body.prescriberId;
   if (body.isActive !== undefined) mudancas.isActive = body.isActive;
 
-  // profileId nao existe no schema do PATCH, entao quem mandar tem o campo
-  // ignorado — que e o comportamento correto: mover o remedio de perfil
-  // deixaria o historico de doses apontando para a pessoa errada.
+  if (novaPessoa) mudancas.profileId = novaPessoa;
+
   await db.transaction(async (tx) => {
     await tx.update(medications).set(mudancas).where(eq(medications.id, atual.id));
+
+    /**
+     * MOVER DE PESSOA leva as doses junto, na mesma transacao.
+     *
+     * medication_doses guarda a pessoa em copia (profile_id, com indice para o
+     * historico por pessoa). Mudar so o remedio deixaria as doses ja marcadas
+     * na pessoa antiga — o historico dela mostraria remedio que nao e dela, e o
+     * da nova comecaria vazio. O caso de uso e corrigir um cadastro feito na
+     * pessoa errada, entao o historico inteiro e de quem passa a ser o dono.
+     *
+     * Estoque, horarios e fotos sao do REMEDIO, nao da pessoa: vao junto sem
+     * mexer. O rastro de leitura de foto (medication_photo_reads) NAO muda: e
+     * auditoria de para quem a foto foi lida.
+     */
+    if (novaPessoa) {
+      await tx
+        .update(medicationDoses)
+        .set({ profileId: novaPessoa })
+        .where(eq(medicationDoses.medicationId, atual.id));
+    }
 
     /**
      * Tres estados por foto, e a diferenca entre os dois primeiros e o ponto

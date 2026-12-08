@@ -477,6 +477,12 @@ export const prescriptionPhotoSchema = fotoAnexadaSchema('A foto da receita fico
 export const packagePhotoSchema = fotoAnexadaSchema('A foto da caixinha ficou grande demais');
 
 export const medicationPatchSchema = medicationBaseSchema.partial().extend({
+  /**
+   * Mover o remedio para outra pessoa da familia (cadastro feito na pessoa
+   * errada). O servidor move as doses junto — ver atualizar() em
+   * api/medications/[id].ts.
+   */
+  profileId: z.uuid().optional(),
   isActive: z.boolean().optional(),
   prescriptionPhoto: prescriptionPhotoSchema,
   packagePhoto: packagePhotoSchema,

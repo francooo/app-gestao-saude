@@ -109,6 +109,8 @@ export default function MedicamentoFormScreen() {
    */
   const inicial = camposVazios();
   const [perfilId, setPerfilId] = useState<string | null>(null);
+  /** A pessoa com que o remedio veio do servidor: trocar pede confirmacao. */
+  const [perfilOriginal, setPerfilOriginal] = useState<string | null>(null);
   const [nome, setNome] = useState(inicial.nome);
   const [concentracao, setConcentracao] = useState(inicial.concentracao);
   const [forma, setForma] = useState<(typeof FORMAS)[number]>(inicial.forma);
@@ -314,6 +316,7 @@ export default function MedicamentoFormScreen() {
 
   function preencher(m: Medication) {
     setPerfilId(m.profileId);
+    setPerfilOriginal(m.profileId);
     setNome(m.name);
     setConcentracao(m.strength ?? '');
     setForma((FORMAS as readonly string[]).includes(m.form ?? '') ? (m.form as (typeof FORMAS)[number]) : 'outro');
@@ -556,6 +559,27 @@ export default function MedicamentoFormScreen() {
       prescriberId: prescritorId,
     };
 
+    // Remedio cadastrado na pessoa errada: trocar move tudo junto, e isso pede
+    // uma confirmacao explicita (o historico de doses passa a ser da outra).
+    const novaPessoa =
+      !novo && perfilOriginal && perfilId && perfilId !== perfilOriginal ? perfilId : null;
+    if (novaPessoa && perfilOriginal) {
+      const nomeDe = (pid: string) =>
+        perfis.find((x) => x.id === pid)?.fullName.split(' ')[0] ?? 'outra pessoa';
+      const confirmou = await new Promise<boolean>((resolve) =>
+        Alert.alert(
+          'Mover o remédio para outra pessoa?',
+          `${nome.trim()} sai de ${nomeDe(perfilOriginal)} e passa para ${nomeDe(novaPessoa)}. As doses já marcadas, o estoque e as fotos vão junto.`,
+          [
+            { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
+            { text: 'Mover', onPress: () => resolve(true) },
+          ],
+          { cancelable: true, onDismiss: () => resolve(false) },
+        ),
+      );
+      if (!confirmou) return;
+    }
+
     setSalvando(true);
     try {
       if (novo) {
@@ -579,7 +603,10 @@ export default function MedicamentoFormScreen() {
         }
         await porLembretesEmDia(criado);
       } else {
-        const salvo = await healthApi.updateMedication(id!, dados);
+        const salvo = await healthApi.updateMedication(
+          id!,
+          novaPessoa ? { ...dados, profileId: novaPessoa } : dados,
+        );
         /**
          * OS AVISOS SAO ACERTADOS AQUI, e nao so quando a lista abrir.
          *
@@ -681,9 +708,9 @@ export default function MedicamentoFormScreen() {
                       key={p.id}
                       rotulo={p.fullName.split(' ')[0]!}
                       ativo={p.id === perfilId}
-                      // Mudar de perfil orfanaria o historico de doses, entao
-                      // o servidor ignora o campo no PATCH — a tela nem oferece.
-                      desabilitado={!novo || salvando}
+                      // Na edicao, trocar a pessoa move o remedio e as doses
+                      // juntos (com confirmacao ao salvar).
+                      desabilitado={salvando}
                       onPress={() => setPerfilId(p.id)}
                     />
                   ))}
@@ -691,8 +718,8 @@ export default function MedicamentoFormScreen() {
                 {erros.perfil ? <Text style={styles.erroCampo}>{erros.perfil}</Text> : null}
                 {!novo ? (
                   <Text style={styles.blocoAjuda}>
-                    Não dá para mudar de pessoa depois: o histórico de doses ficaria da pessoa
-                    errada. Cadastre um remédio novo.
+                    Cadastrou na pessoa errada? Escolha a certa: as doses já marcadas, o estoque
+                    e as fotos vão junto.
                   </Text>
                 ) : null}
               </SurfaceCard>

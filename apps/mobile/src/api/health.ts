@@ -480,8 +480,12 @@ export type SymptomInput = {
   note?: string | null;
 };
 
-/** profileId ausente: o servidor ignora, e mover de perfil orfanaria o historico. */
+/**
+ * `profileId` move o remedio para outra pessoa da familia (cadastro feito na
+ * pessoa errada); o servidor move as doses junto. Mande so quando mudou.
+ */
 export type MedicationPatch = Partial<Omit<MedicationInput, 'profileId'>> & {
+  profileId?: string;
   isActive?: boolean;
   /** null remove a receita; ausente preserva a que estiver la. */
   prescriptionPhoto?: string | null;

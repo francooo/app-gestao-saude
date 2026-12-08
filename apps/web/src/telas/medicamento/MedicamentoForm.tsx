@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { tituloDoMedicamento } from '@gestao/shared/lib/posologia';
 import {
   healthApi,
   type Medication,
@@ -81,7 +82,7 @@ export function MedicamentoForm() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { avisar } = useDialogos();
+  const { avisar, confirmar } = useDialogos();
 
   const novo = id === 'novo';
   const rascunho = params.get('rascunho');
@@ -406,6 +407,22 @@ export function MedicamentoForm() {
       prescriberId: prescritorId,
     };
 
+    // Remedio cadastrado na pessoa errada: trocar move tudo junto, e isso pede
+    // uma confirmacao explicita (o historico de doses passa a ser da outra).
+    const novaPessoa =
+      !novo && remedio && perfilId && perfilId !== remedio.profileId ? perfilId : null;
+    if (novaPessoa && remedio) {
+      const nomeDe = (pid: string) =>
+        (perfis.data ?? []).find((x) => x.id === pid)?.fullName.split(' ')[0] ?? 'outra pessoa';
+      const confirmou = await confirmar(
+        'Mover o remédio para outra pessoa?',
+        `${tituloDoMedicamento(remedio)} sai de ${nomeDe(remedio.profileId)} e passa para ${nomeDe(novaPessoa)}. As doses já marcadas, o estoque e as fotos vão junto.`,
+        'Mover',
+        { destrutiva: false },
+      );
+      if (!confirmou) return;
+    }
+
     setSalvando(true);
     try {
       let destino: string;
@@ -434,7 +451,7 @@ export function MedicamentoForm() {
         }
         destino = `/remedios/${criado.id}`;
       } else {
-        await healthApi.updateMedication(id!, dados);
+        await healthApi.updateMedication(id!, novaPessoa ? { ...dados, profileId: novaPessoa } : dados);
         destino = `/remedios/${id}`;
       }
 
@@ -478,7 +495,7 @@ export function MedicamentoForm() {
                     key={p.id}
                     rotulo={p.fullName.split(' ')[0]!}
                     ativo={p.id === perfilId}
-                    disabled={!novo || salvando}
+                    disabled={salvando}
                     onClick={() => setPerfilId(p.id)}
                   />
                 ))}
@@ -490,8 +507,8 @@ export function MedicamentoForm() {
               ) : null}
               {!novo ? (
                 <p className={estilos.blocoAjuda}>
-                  Não dá para mudar de pessoa depois: o histórico de doses ficaria da pessoa
-                  errada. Cadastre um remédio novo.
+                  Cadastrou na pessoa errada? Escolha a certa: as doses já marcadas, o estoque e
+                  as fotos vão junto.
                 </p>
               ) : null}
             </SurfaceCard>
