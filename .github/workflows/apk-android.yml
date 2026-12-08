@@ -86,7 +86,25 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
+      # O android/ gerado pelo prebuild vem com o padrao do React Native
+      # (-Xmx2048m e Metaspace de 512 MB), pouco para o release: o lint
+      # (lintVitalAnalyzeRelease) estourou o Metaspace na primeira execucao. O
+      # gradle.properties do usuario vale POR CIMA do projeto. O runner publico
+      # tem 16 GB de RAM. Sem daemon, o processo encerra logo quando falha, em
+      # vez de ficar pendurado ate o limite do job.
+      - name: Memoria do Gradle
+        run: |
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/gradle.properties <<'PROPS'
+          org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=2g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
+          org.gradle.daemon=false
+          org.gradle.parallel=true
+          kotlin.daemon.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g
+          PROPS
+          cat ~/.gradle/gradle.properties
+
       - name: Build local do APK
+        timeout-minutes: 60
         working-directory: apps/mobile
         run: >
           eas build
