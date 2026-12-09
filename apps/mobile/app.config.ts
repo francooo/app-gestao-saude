@@ -20,7 +20,7 @@ const config: ExpoConfig = {
    * no mesmo commit em que ela muda.
    */
   // 0.3.0: expo-print e expo-sharing (relatorio para o medico).
-  version: '0.3.0',
+  version: '0.4.0',
   orientation: 'portrait',
   scheme: 'gestaosaude',
   userInterfaceStyle: 'light',

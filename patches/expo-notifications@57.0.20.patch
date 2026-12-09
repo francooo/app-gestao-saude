@@ -1,0 +1,135 @@
+diff --git a/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt b/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
+index 610d3039cefd589647538ad8ba14587d29fab338..242950a4d909447ef63abf5476b91f82bce1005a 100644
+--- a/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
++++ b/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
+@@ -5,6 +5,13 @@ import android.content.Context
+ import android.content.pm.PackageManager
+ import android.graphics.Bitmap
+ import android.graphics.BitmapFactory
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.PorterDuff
++import android.graphics.PorterDuffXfermode
++import android.graphics.Rect
++import android.graphics.Typeface
+ import android.os.Build
+ import android.os.Bundle
+ import android.os.Parcel
+@@ -23,7 +30,9 @@ import expo.modules.notifications.notifications.model.TextInputNotificationActio
+ import expo.modules.notifications.service.NotificationsService
+ import expo.modules.notifications.service.NotificationsService.Companion.createNotificationResponseIntent
+ import expo.modules.notifications.service.delegates.SharedPreferencesNotificationCategoriesStore
++import java.io.File
+ import java.io.IOException
++import org.json.JSONObject
+ import kotlin.math.max
+ import kotlin.math.min
+ 
+@@ -147,7 +156,12 @@ open class ExpoNotificationBuilder(
+       )
+     )
+ 
+-    if (notificationContent.containsImage()) {
++    // [gestao-saude] Avatar da pessoa (foto ou iniciais) como icone grande,
++    // vindo do `data` da notificacao. Sem esses campos, o comportamento de antes.
++    val avatar = avatarDaPessoa(notificationContent.body)
++    if (avatar != null) {
++      builder.setLargeIcon(avatar)
++    } else if (notificationContent.containsImage()) {
+       val bitmap = notificationContent.getImage(context)
+       bitmap?.let { builder.setLargeIcon(it) }
+     } else {
+@@ -156,6 +170,82 @@ open class ExpoNotificationBuilder(
+     return builder.build()
+   }
+ 
++  /**
++   * [gestao-saude] O avatar do membro da familia para o icone grande.
++   *
++   * O app manda no `data` da notificacao:
++   *  - `avatarArquivo`: caminho (ou file://) de um JPEG no armazenamento do app;
++   *  - `avatarIniciais` e `avatarCor`: o circulo colorido de quem nao tem foto.
++   * A foto e lida AQUI, na hora de mostrar: trocar a foto no app vale para os
++   * alarmes ja agendados. Qualquer falha devolve null e a notificacao segue com
++   * o icone padrao — ela nunca deixa de aparecer por causa do avatar.
++   */
++  private fun avatarDaPessoa(dados: JSONObject?): Bitmap? {
++    if (dados == null) return null
++    return try {
++      val caminho = dados.optString("avatarArquivo", "").removePrefix("file://")
++      val foto = if (caminho.isNotEmpty()) fotoRedonda(caminho) else null
++      foto ?: iniciaisRedondas(dados.optString("avatarIniciais", ""), dados.optString("avatarCor", ""))
++    } catch (e: Exception) {
++      Log.w("expo-notifications", "[gestao-saude] Nao consegui montar o avatar da notificacao.", e)
++      null
++    }
++  }
++
++  private fun fotoRedonda(caminho: String): Bitmap? {
++    val arquivo = File(caminho)
++    if (!arquivo.exists()) return null
++    // Le so o tamanho primeiro, para decodificar ja reduzido.
++    val limites = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++    BitmapFactory.decodeFile(arquivo.absolutePath, limites)
++    var amostra = 1
++    while (min(limites.outWidth, limites.outHeight) / (amostra * 2) >= LADO_DO_AVATAR) amostra *= 2
++    val original = BitmapFactory.decodeFile(
++      arquivo.absolutePath,
++      BitmapFactory.Options().apply { inSampleSize = amostra },
++    ) ?: return null
++
++    val lado = min(original.width, original.height)
++    val saida = Bitmap.createBitmap(LADO_DO_AVATAR, LADO_DO_AVATAR, Bitmap.Config.ARGB_8888)
++    val canvas = Canvas(saida)
++    val pincel = Paint(Paint.ANTI_ALIAS_FLAG)
++    canvas.drawCircle(LADO_DO_AVATAR / 2f, LADO_DO_AVATAR / 2f, LADO_DO_AVATAR / 2f, pincel)
++    pincel.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
++    // Recorte central quadrado, escalado para o circulo.
++    val origem = Rect(
++      (original.width - lado) / 2,
++      (original.height - lado) / 2,
++      (original.width + lado) / 2,
++      (original.height + lado) / 2,
++    )
++    canvas.drawBitmap(original, origem, Rect(0, 0, LADO_DO_AVATAR, LADO_DO_AVATAR), pincel)
++    original.recycle()
++    return saida
++  }
++
++  private fun iniciaisRedondas(iniciais: String, cor: String): Bitmap? {
++    if (iniciais.isBlank()) return null
++    val fundo = try {
++      Color.parseColor(if (cor.startsWith("#")) cor else "#3E765B")
++    } catch (e: IllegalArgumentException) {
++      Color.parseColor("#3E765B")
++    }
++    val saida = Bitmap.createBitmap(LADO_DO_AVATAR, LADO_DO_AVATAR, Bitmap.Config.ARGB_8888)
++    val canvas = Canvas(saida)
++    val pincel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fundo }
++    canvas.drawCircle(LADO_DO_AVATAR / 2f, LADO_DO_AVATAR / 2f, LADO_DO_AVATAR / 2f, pincel)
++    // Mesmo desenho do Avatar do app: iniciais brancas, em negrito, a 36% do lado.
++    val texto = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++      color = Color.WHITE
++      textSize = LADO_DO_AVATAR * 0.36f
++      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
++      textAlign = Paint.Align.CENTER
++    }
++    val y = LADO_DO_AVATAR / 2f - (texto.descent() + texto.ascent()) / 2f
++    canvas.drawText(iniciais.take(2).uppercase(), LADO_DO_AVATAR / 2f, y, texto)
++    return saida
++  }
++
+   private fun applySoundsAndVibrations(content: INotificationContent, builder: NotificationCompat.Builder) {
+     val shouldPlaySound = shouldPlaySound()
+     val shouldVibrate = shouldVibrate()
+@@ -397,6 +487,9 @@ open class ExpoNotificationBuilder(
+     }
+ 
+   companion object {
++    /** [gestao-saude] Lado do avatar desenhado para o icone grande, em px. */
++    private const val LADO_DO_AVATAR = 192
++
+     const val META_DATA_DEFAULT_ICON_KEY: String =
+       "expo.modules.notifications.default_notification_icon"
+     const val META_DATA_LARGE_ICON_KEY: String =

@@ -10,6 +10,9 @@ import {
   tituloDoMedicamento,
   vigenteHoje,
 } from '@/lib/posologia';
+import { healthApi } from '@/api/health';
+import { dadosDoAvatar, prepararAvatares } from '@/lib/avatarDaNotificacao';
+import { colors } from '@/theme';
 
 /**
  * Lembretes de consulta, como notificacoes LOCAIS.
@@ -26,6 +29,8 @@ import {
 
 export type ConsultaParaLembrar = {
   id: string;
+  /** Para o avatar da pessoa na notificacao (Android). */
+  profileId?: string | null;
   scheduledAt: string;
   reminderMinutesBefore: number | null;
   profileName?: string | null;
@@ -33,6 +38,30 @@ export type ConsultaParaLembrar = {
 };
 
 const PREFIXO_CONSULTA = 'consulta-';
+
+/** Quanto tempo as fotos gravadas valem antes de conferir de novo. */
+const VALIDADE_DOS_AVATARES_MS = 5 * 60_000;
+let avataresEm = 0;
+
+/**
+ * Grava as fotos da familia em arquivo para o avatar das notificacoes
+ * (lib/avatarDaNotificacao). No maximo a cada 5 minutos; uma falha so tira a
+ * foto — o aviso continua, com as iniciais.
+ */
+async function garantirAvatares(): Promise<void> {
+  if (Platform.OS !== 'android' || Date.now() - avataresEm < VALIDADE_DOS_AVATARES_MS) return;
+  try {
+    prepararAvatares(await healthApi.listProfiles());
+    avataresEm = Date.now();
+  } catch {
+    // Sem rede: as fotos ja gravadas continuam valendo.
+  }
+}
+
+/** Nome no cabecalho da notificacao (no Android, o texto ao lado do app). */
+function primeiroNome(nome: string | null | undefined): string | undefined {
+  return nome ? nome.split(' ')[0] : undefined;
+}
 const PREFIXO_DOSE = 'dose-';
 
 /**
@@ -106,6 +135,8 @@ export async function reconciliarLembretes(consultas: ConsultaParaLembrar[]): Pr
   const permitido = await pedirPermissao();
   if (!permitido) return;
 
+  await garantirAvatares();
+
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('consultas', {
       name: 'Lembretes de consulta',
@@ -139,8 +170,10 @@ export async function reconciliarLembretes(consultas: ConsultaParaLembrar[]): Pr
       identifier,
       content: {
         title: `Consulta${quem}`,
+        subtitle: primeiroNome(c.profileName),
         body: `Você tem uma consulta${comQuem} em breve.`,
-        data: { appointmentId: c.id },
+        color: colors.accentGreen,
+        data: { appointmentId: c.id, ...dadosDoAvatar({ profileId: c.profileId, nome: c.profileName }) },
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -236,6 +269,14 @@ async function agendarDoMedicamento(
   const titulo = tituloDoMedicamento(m);
   const quem = m.profileName ? ` de ${m.profileName.split(' ')[0]}` : '';
   const corpo = `Está na hora${quem}: ${[quantidadeComUnidade(m.doseAmount ?? null, m.doseUnit ?? null), titulo].filter(Boolean).join(' de ')}.`;
+  // Com o avatar da pessoa (foto ou iniciais) e o nome dela no cabecalho.
+  const conteudo = {
+    title: titulo,
+    subtitle: primeiroNome(m.profileName),
+    body: corpo,
+    color: colors.accentGreen,
+    data: { medicationId: m.id, ...dadosDoAvatar({ profileId: m.profileId, nome: m.profileName }) },
+  };
   const criados: string[] = [];
 
   // Gatilho DIARIO so serve quando todo dia e igual. "Dia sim, dia nao", dias
@@ -254,7 +295,7 @@ async function agendarDoMedicamento(
 
       await Notifications.scheduleNotificationAsync({
         identifier,
-        content: { title: titulo, body: corpo, data: { medicationId: m.id } },
+        content: conteudo,
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
           hour: h!,
@@ -279,7 +320,7 @@ async function agendarDoMedicamento(
 
     await Notifications.scheduleNotificationAsync({
       identifier,
-      content: { title: titulo, body: corpo, data: { medicationId: m.id } },
+      content: conteudo,
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date: slot,
@@ -327,6 +368,7 @@ export async function sincronizarLembretesDeUmMedicamento(m: Medication): Promis
   if (m.scheduleType === 'as_needed' || !vigenteHoje(m, new Date())) return;
   if (!(await pedirPermissao())) return;
 
+  await garantirAvatares();
   const canal = await prepararCanal();
   // Teto por medicamento: 8 horarios fixos e o maximo do cadastro, e 48 h de
   // um remedio de 4 em 4 horas dao 12. A reconciliacao da lista tem a visao do
@@ -351,6 +393,7 @@ export async function reconciliarLembretesDeDose(medicamentos: Medication[]): Pr
     return;
   }
 
+  await garantirAvatares();
   const canal = await prepararCanal();
   const agora = new Date();
   const queremos = new Set<string>();

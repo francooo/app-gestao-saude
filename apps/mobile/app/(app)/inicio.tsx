@@ -129,6 +129,7 @@ export default function InicioScreen() {
               id: c.id,
               scheduledAt: c.scheduledAt,
               reminderMinutesBefore: c.reminderMinutesBefore,
+              profileId: c.profileId,
               profileName: c.profileName,
               professionalName: c.professionalName,
             })),

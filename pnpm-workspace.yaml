@@ -6,3 +6,10 @@ packages:
   - '!apps/admin'
   # Pagina de vendas: idem, estatica + uma funcao.
   - '!apps/site'
+
+# Patches de dependencias. Repetido aqui (alem do campo "pnpm" do
+# package.json, que o pnpm 9 le) porque as versoes novas do pnpm so leem
+# daqui. O de expo-notifications desenha o avatar da pessoa nas notificacoes
+# do Android (ver patches/ e apps/mobile/src/lib/avatarDaNotificacao.ts).
+patchedDependencies:
+  expo-notifications@57.0.20: patches/expo-notifications@57.0.20.patch
