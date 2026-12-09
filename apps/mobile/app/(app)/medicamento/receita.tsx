@@ -439,6 +439,7 @@ export default function RevisarReceitaScreen() {
                   fullName: p.fullName,
                   avatarColor: p.avatarColor,
                   relationship: p.relationship,
+                  photo: p.photo,
                 }))}
                 selectedId={perfilId}
                 onSelect={(id) => {

@@ -10,6 +10,8 @@ export type SelectableProfile = {
   fullName: string;
   avatarColor?: string | null;
   relationship?: string | null;
+  /** Foto (data URI). Sem ela, o Avatar mostra as iniciais na cor da pessoa. */
+  photo?: string | null;
 };
 
 type Props = {
@@ -67,6 +69,8 @@ export function ProfileSelector({
           <Avatar
             nome={selecionado.fullName}
             color={selecionado.avatarColor ?? undefined}
+            photo={selecionado.photo}
+            recyclingKey={selecionado.id}
             size={46}
             selected
           />
@@ -112,6 +116,8 @@ export function ProfileSelector({
                   rotulo={p.fullName}
                   detalhe={p.relationship ?? undefined}
                   cor={p.avatarColor ?? undefined}
+                  foto={p.photo}
+                  chave={p.id}
                   ativo={p.id === selectedId}
                   onPress={() => escolher(p.id)}
                 />
@@ -128,12 +134,16 @@ function Opcao({
   rotulo,
   detalhe,
   cor,
+  foto,
+  chave,
   ativo,
   onPress,
 }: {
   rotulo: string;
   detalhe?: string;
   cor?: string;
+  foto?: string | null;
+  chave?: string;
   ativo: boolean;
   onPress: () => void;
 }) {
@@ -149,7 +159,7 @@ function Opcao({
           <Feather name="users" size={18} color={colors.accentGreen} />
         </View>
       ) : (
-        <Avatar nome={rotulo} color={cor} size={40} />
+        <Avatar nome={rotulo} color={cor} photo={foto} recyclingKey={chave} size={40} />
       )}
 
       <View style={styles.opcaoTextos}>
