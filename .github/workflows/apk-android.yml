@@ -116,14 +116,14 @@ jobs:
           --profile ${{ inputs.perfil }}
           --local
           --non-interactive
-          --output ${{ github.workspace }}/gestao-saude-${{ inputs.perfil }}.apk
+          --output ${{ github.workspace }}/gestao-saude.apk
 
       # O patch do expo-notifications (foto da pessoa na notificacao) e codigo
       # nativo: se ele nao entrar no build, o APK compila igual, so que sem o
       # recurso. Aqui o build falha em vez de publicar um APK incompleto.
       - name: Conferir o patch nativo no APK
         run: |
-          python3 - "gestao-saude-${{ inputs.perfil }}.apk" <<'PY'
+          python3 - "gestao-saude.apk" <<'PY'
           import sys, zipfile
           z = zipfile.ZipFile(sys.argv[1])
           achou = any(b'avatarArquivo' in z.read(n) for n in z.namelist() if n.endswith('.dex'))
@@ -136,8 +136,8 @@ jobs:
       - name: Guardar o APK
         uses: actions/upload-artifact@v4
         with:
-          name: gestao-saude-${{ inputs.perfil }}-${{ github.run_number }}
-          path: gestao-saude-${{ inputs.perfil }}.apk
+          name: gestao-saude-${{ github.run_number }}
+          path: gestao-saude.apk
           retention-days: 14
           if-no-files-found: error
 
@@ -154,11 +154,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-v${{ steps.versao.outputs.versao }}-${{ github.run_number }}
-          name: App ${{ steps.versao.outputs.versao }} (build ${{ github.run_number }})
+          name: Gestão Saúde ${{ steps.versao.outputs.versao }} (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
           make_latest: 'true'
-          files: gestao-saude-${{ inputs.perfil }}.apk
+          files: gestao-saude.apk
           body: |
-            APK Android do Gestao Saude ${{ steps.versao.outputs.versao }}, perfil ${{ inputs.perfil }}.
+            APK Android do Gestão Saúde ${{ steps.versao.outputs.versao }}.
             Instala por cima do app atual (mesma assinatura), sem perder dados.
             Commit ${{ github.sha }}.
