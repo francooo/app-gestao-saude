@@ -77,9 +77,10 @@ const config: ExpoConfig = {
     [
       'expo-notifications',
       {
-        // Icone e cor da notificacao no Android. Sem isto o sistema usa um
-        // quadrado branco generico.
-        icon: './assets/images/icon.png',
+        // Icone pequeno da notificacao no Android: silhueta da mae com o bebe.
+        // O Android usa so a transparencia e pinta de uma cor (a `color`); por
+        // isso o icone do app (ilustracao opaca) aparecia como um quadrado.
+        icon: './assets/images/notification-icon.png',
         color: SAGE,
       },
     ],
