@@ -33,6 +33,10 @@ concurrency:
   group: apk-android
   cancel-in-progress: false
 
+# Escrita no repositorio so para criar a Release com o APK.
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -114,6 +118,21 @@ jobs:
           --non-interactive
           --output ${{ github.workspace }}/gestao-saude-${{ inputs.perfil }}.apk
 
+      # O patch do expo-notifications (foto da pessoa na notificacao) e codigo
+      # nativo: se ele nao entrar no build, o APK compila igual, so que sem o
+      # recurso. Aqui o build falha em vez de publicar um APK incompleto.
+      - name: Conferir o patch nativo no APK
+        run: |
+          python3 - "gestao-saude-${{ inputs.perfil }}.apk" <<'PY'
+          import sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1])
+          achou = any(b'avatarArquivo' in z.read(n) for n in z.namelist() if n.endswith('.dex'))
+          if not achou:
+              print('::error::O APK saiu sem o patch do expo-notifications (avatar na notificacao).')
+              sys.exit(1)
+          print('Patch do expo-notifications presente no APK.')
+          PY
+
       - name: Guardar o APK
         uses: actions/upload-artifact@v4
         with:
@@ -121,3 +140,25 @@ jobs:
           path: gestao-saude-${{ inputs.perfil }}.apk
           retention-days: 14
           if-no-files-found: error
+
+      # O app do GitHub no celular nao baixa artefatos das Acoes, mas mostra as
+      # Releases na pagina do repositorio. Cada build vira uma Release com o APK
+      # anexado, marcada como a mais recente.
+      - name: Versao do app
+        id: versao
+        run: |
+          V=$(grep -oE "version: '[0-9.]+'" apps/mobile/app.config.ts | grep -oE "[0-9.]+")
+          echo "versao=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar a Release com o APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-v${{ steps.versao.outputs.versao }}-${{ github.run_number }}
+          name: App ${{ steps.versao.outputs.versao }} (build ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          make_latest: 'true'
+          files: gestao-saude-${{ inputs.perfil }}.apk
+          body: |
+            APK Android do Gestao Saude ${{ steps.versao.outputs.versao }}, perfil ${{ inputs.perfil }}.
+            Instala por cima do app atual (mesma assinatura), sem perder dados.
+            Commit ${{ github.sha }}.
