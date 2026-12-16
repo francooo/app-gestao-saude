@@ -36,6 +36,7 @@ import { ScreenHeader } from '@/ui/ScreenHeader';
 import { SectionHeader } from '@/ui/SectionHeader';
 import { SurfaceCard } from '@/ui/SurfaceCard';
 
+import { BaixarDiarioDeSintomas } from './BaixarDiarioDeSintomas';
 import { DiarioDeRefeicoes, MiniaturaDeRefeicao } from './DiarioDeRefeicoes';
 import estilos from './Sintomas.module.css';
 
@@ -583,6 +584,10 @@ export function Sintomas() {
             <div className={estilos.secaoDoTopo}>
               <SectionHeader title="Histórico recente" />
             </div>
+
+            {perfilId && pessoaOuTitular ? (
+              <BaixarDiarioDeSintomas perfilId={perfilId} nome={pessoaOuTitular.fullName} />
+            ) : null}
 
             {historico.isPending && perfilId ? (
               <Carregando />

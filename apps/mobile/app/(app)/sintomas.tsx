@@ -24,6 +24,7 @@ import {
   type Profile,
   type SymptomEntry,
 } from '@/api/health';
+import { BaixarDiarioDeSintomas } from '@/components/BaixarDiarioDeSintomas';
 import { DiarioDeRefeicoes } from '@/components/DiarioDeRefeicoes';
 import { EscalaDeCinco } from '@/components/EscalaDeCinco';
 import { MiniaturaDeRefeicao } from '@/components/MiniaturaDeRefeicao';
@@ -721,6 +722,13 @@ export default function SintomasScreen() {
             <View style={styles.secao}>
               <SectionHeader title="Histórico recente" />
             </View>
+
+            {perfilId ? (
+              <BaixarDiarioDeSintomas
+                perfilId={perfilId}
+                nome={perfis.find((p) => p.id === perfilId)?.fullName ?? 'Pessoa da família'}
+              />
+            ) : null}
 
             {erroDoHistorico ? (
               <SurfaceCard style={styles.cartaoCentral}>

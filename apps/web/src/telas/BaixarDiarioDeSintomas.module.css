@@ -1,0 +1,27 @@
+.caixa {
+  display: flex;
+  flex-direction: column;
+  gap: var(--espaco-sm);
+  margin-bottom: var(--espaco-lg);
+  padding: var(--espaco-md);
+  border-radius: 16px;
+  background: var(--cor-surface-card);
+}
+
+.botao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--espaco-sm);
+}
+
+.dica {
+  font-size: 13px;
+  color: var(--cor-text-secondary);
+}
+
+.erro {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cor-text-error);
+}

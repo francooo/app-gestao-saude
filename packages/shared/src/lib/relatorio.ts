@@ -3,6 +3,7 @@ import { addDays, differenceInCalendarDays, endOfDay, min as menor, startOfDay, 
 import type { Appointment, Dose, Measurement, Medication, Profile, SymptomEntry } from '../api/health';
 import {
   descricaoDoRegistro,
+  refeicaoCurta,
   registroDoTipo,
   TIPOS_DE_SINTOMA,
   tipoPersonalizado,
@@ -742,3 +743,95 @@ export function relatorioEmHtml(r: Relatorio): string {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(`Relatório de saúde — ${p.nome}`)}</title><style>${CSS}</style></head><body><div class="folha">${partes.join('')}</div></body></html>`;
 }
 
+// ---------------------------------------------------------------------------
+// Diario de sintomas (PDF proprio, baixado da tela do diario)
+// ---------------------------------------------------------------------------
+
+export type EntradaDoDiarioDeSintomas = {
+  nome: string;
+  idade?: string | null;
+  inicio: Date;
+  fim: Date;
+  agora: Date;
+  registros: SymptomEntry[];
+};
+
+/** Os periodos oferecidos no botao "Baixar PDF" do diario. */
+export const PERIODOS_DO_DIARIO = [7, 15, 30, 60, 90] as const;
+
+/**
+ * O diario de sintomas inteiro de um periodo, em A4.
+ *
+ * Diferente do relatorio de saude (que mostra so os 30 mais recentes), aqui
+ * vai TODO registro do periodo, agrupado por dia, com a observacao e a
+ * refeicao suspeita. O resumo por tipo no topo e o mesmo do relatorio.
+ */
+export function diarioDeSintomasEmHtml(e: EntradaDoDiarioDeSintomas): string {
+  const registros = e.registros
+    .filter((r) => {
+      const d = new Date(r.occurredAt);
+      return d >= e.inicio && d <= e.fim;
+    })
+    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+  const dias = differenceInCalendarDays(e.fim, e.inicio) + 1;
+  const periodo = `${dataCurta(e.inicio)} a ${dataCurta(e.fim)} (${dias} ${dias === 1 ? 'dia' : 'dias'})`;
+  const { resumo } = resumirSintomas(registros);
+
+  const partes: string[] = [];
+  partes.push(
+    `<header><div class="marca">${LOGO}Família Saúde</div><div class="titulo"><h1>Diário de sintomas</h1><p>${esc(periodo)}</p></div></header>`,
+  );
+  partes.push(
+    `<div class="pessoa"><div class="nome">${esc(e.nome)}</div>${
+      e.idade ? `<div><span class="rotulo">Idade</span>${esc(e.idade)}</div>` : ''
+    }<div><span class="rotulo">Registros</span>${registros.length}</div></div>`,
+  );
+
+  if (!registros.length) {
+    partes.push('<div class="nada">Nenhum sintoma registrado neste período.</div>');
+  } else {
+    partes.push(
+      `<section><h2>Resumo</h2><table><thead><tr><th>Sintoma</th><th class="num">Registros</th><th>Média</th><th>Pior momento</th></tr></thead><tbody>${resumo
+        .map(
+          (x) =>
+            `<tr><td><strong>${esc(x.rotulo)}</strong>${x.temperaturaMaxima ? `<span class="sub">Temperatura máxima: ${esc(x.temperaturaMaxima)}</span>` : ''}</td><td class="num">${x.registros}</td><td>${esc(x.media)}</td><td>${esc(x.extremo)}</td></tr>`,
+        )
+        .join('')}</tbody></table></section>`,
+    );
+
+    // Agrupado por dia: a linha do dia abre o grupo e as horas vem embaixo.
+    const linhas: string[] = [];
+    let diaAtual = '';
+    for (const r of registros) {
+      const d = new Date(r.occurredAt);
+      const dia = d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+      if (dia !== diaAtual) {
+        diaAtual = dia;
+        linhas.push(`<tr class="dia"><td colspan="2">${esc(maiuscula(dia))}</td></tr>`);
+      }
+      const extras = [
+        r.meal
+          ? `<span class="sub refeicao">Depois de: ${esc(refeicaoCurta(r.meal))} · ${esc(r.meal.description)}</span>`
+          : '',
+        r.note?.trim() ? `<span class="sub">${esc(r.note.trim())}</span>` : '',
+      ].join('');
+      linhas.push(
+        `<tr><td class="hora">${esc(hora(d))}</td><td><strong>${esc(descricaoDoRegistro(r))}</strong>${extras}</td></tr>`,
+      );
+    }
+    partes.push(
+      `<section><h2>Todos os registros</h2><table><thead><tr><th style="width:18mm">Hora</th><th>Registro</th></tr></thead><tbody>${linhas.join('')}</tbody></table></section>`,
+    );
+  }
+
+  partes.push(
+    `<footer>Informações registradas pela família no aplicativo Família Saúde. Não substitui avaliação médica. Gerado em ${esc(dataEHora(e.agora))}.</footer>`,
+  );
+
+  const css = `${CSS}
+tr.dia td { padding: 8px 6px 4px; font-weight: 800; color: #224a32; background: #f6f8f2; border-bottom: 1px solid #b7c9ad; }
+td.hora { white-space: nowrap; font-variant-numeric: tabular-nums; color: #3f5a45; }
+.refeicao { color: #4a6b45; font-weight: 700; }
+`;
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(`Diário de sintomas — ${e.nome}`)}</title><style>${css}</style></head><body><div class="folha">${partes.join('')}</div></body></html>`;
+}
