@@ -162,6 +162,13 @@
       "when": 1795136101103,
       "tag": "0022_amusing_warstar",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797451963404,
+      "tag": "0023_eager_shaman",
+      "breakpoints": true
     }
   ]
 }

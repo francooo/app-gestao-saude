@@ -390,7 +390,16 @@ export type PropostaDePosologia = z.infer<typeof propostaDePosologiaSchema>;
 // Diario de sintomas
 // ---------------------------------------------------------------------------
 
-export const symptomKindSchema = z.enum(['febre', 'dor', 'nausea', 'tosse', 'humor', 'sono']);
+/** 'personalizado' = tipo criado pela familia; o nome vem em customKindLabel. */
+export const symptomKindSchema = z.enum([
+  'febre',
+  'dor',
+  'nausea',
+  'tosse',
+  'humor',
+  'sono',
+  'personalizado',
+]);
 export type SymptomKind = z.infer<typeof symptomKindSchema>;
 
 export const symptomEntrySchema = z.object({
@@ -407,6 +416,19 @@ export const symptomEntrySchema = z.object({
   /** Vem do join na listagem; ausente na resposta de criacao. */
   profileName: z.string().nullish(),
   profileColor: z.string().nullish(),
+  customKindId: z.string().nullish(),
+  /** Nome do tipo quando kind = 'personalizado'. */
+  customKindLabel: z.string().nullish(),
+  /** A refeicao marcada como suspeita, resumida (sem a foto). */
+  meal: z
+    .object({
+      id: z.string(),
+      kind: z.string(),
+      description: z.string(),
+      occurredAt: z.string(),
+      hasPhoto: z.boolean(),
+    })
+    .nullish(),
 });
 export type SymptomEntry = z.infer<typeof symptomEntrySchema>;
 
@@ -477,6 +499,44 @@ export type SymptomInput = {
   intensity: number;
   occurredAt: string;
   temperatureC?: number | null;
+  note?: string | null;
+  customKindId?: string | null;
+  mealEntryId?: string | null;
+};
+
+/** Um sintoma criado pela familia ("Dor de barriga"). */
+export const customSymptomKindSchema = z.object({ id: z.string(), label: z.string() });
+export type CustomSymptomKind = z.infer<typeof customSymptomKindSchema>;
+
+// ---------------------------------------------------------------------------
+// Diario de refeicoes
+// ---------------------------------------------------------------------------
+
+export const mealKindValues = ['cafe', 'almoco', 'lanche', 'jantar', 'ceia', 'outro'] as const;
+export const mealKindSchema = z.enum(mealKindValues);
+export type MealKind = z.infer<typeof mealKindSchema>;
+
+/** Uma refeicao na listagem: SEM a foto (so hasPhoto); ela vem por getMealPhoto. */
+export const mealEntrySchema = z.object({
+  id: z.uuid(),
+  profileId: z.uuid(),
+  kind: mealKindSchema,
+  description: z.string(),
+  occurredAt: z.string(),
+  note: z.string().nullish(),
+  createdAt: z.string(),
+  hasPhoto: z.boolean(),
+  profileName: z.string().nullish(),
+  profileColor: z.string().nullish(),
+});
+export type MealEntry = z.infer<typeof mealEntrySchema>;
+
+export type MealInput = {
+  profileId: string;
+  kind: MealKind;
+  description: string;
+  occurredAt: string;
+  photo?: string | null;
   note?: string | null;
 };
 
@@ -787,6 +847,8 @@ export const healthApi = {
     const q = new URLSearchParams({
       from: agoraLocalISO(input.from),
       to: agoraLocalISO(input.to),
+      // Este cliente conhece o tipo 'personalizado' e a refeicao ligada.
+      versao: '2',
     });
     if (input.profileId) q.set('profileId', input.profileId);
 
@@ -809,6 +871,69 @@ export const healthApi = {
   deleteSymptom(id: string): Promise<void> {
     return request(
       `/api/diary/sintomas?id=${id}`,
+      { method: 'DELETE', authenticated: true },
+      () => undefined,
+    );
+  },
+
+  /** Os sintomas criados pela familia, ativos, na ordem em que foram criados. */
+  listCustomSymptomKinds(): Promise<CustomSymptomKind[]> {
+    return request(
+      '/api/diary/sintomas-personalizados',
+      { authenticated: true },
+      (data) => z.object({ kinds: z.array(customSymptomKindSchema) }).parse(data).kinds,
+    );
+  },
+
+  /** Nome repetido devolve o tipo que ja existe. */
+  createCustomSymptomKind(label: string): Promise<CustomSymptomKind> {
+    return request(
+      '/api/diary/sintomas-personalizados',
+      { method: 'POST', body: { label }, authenticated: true },
+      (data) => z.object({ kind: customSymptomKindSchema }).parse(data).kind,
+    );
+  },
+
+  /** Tira o tipo da lista. Os registros antigos continuam com o nome. */
+  archiveCustomSymptomKind(id: string): Promise<void> {
+    return request(
+      `/api/diary/sintomas-personalizados?id=${id}`,
+      { method: 'DELETE', authenticated: true },
+      () => undefined,
+    );
+  },
+
+  /** As refeicoes de um periodo, sem as fotos. Teto de 31 dias no servidor. */
+  listMeals(input: { profileId?: string | null; from: Date; to: Date }): Promise<MealEntry[]> {
+    const q = new URLSearchParams({ from: agoraLocalISO(input.from), to: agoraLocalISO(input.to) });
+    if (input.profileId) q.set('profileId', input.profileId);
+    return request(
+      `/api/diary/refeicoes?${q.toString()}`,
+      { authenticated: true },
+      (data) => z.object({ meals: z.array(mealEntrySchema) }).parse(data).meals,
+    );
+  },
+
+  /** A foto de UMA refeicao (data URI JPEG), ou null. */
+  getMealPhoto(id: string): Promise<string | null> {
+    return request(
+      `/api/diary/refeicoes?id=${id}&foto=1`,
+      { authenticated: true },
+      (data) => z.object({ photo: z.string().nullable() }).parse(data).photo,
+    );
+  },
+
+  createMeal(input: MealInput): Promise<MealEntry> {
+    return request(
+      '/api/diary/refeicoes',
+      { method: 'POST', body: input, authenticated: true },
+      (data) => z.object({ meal: mealEntrySchema }).parse(data).meal,
+    );
+  },
+
+  deleteMeal(id: string): Promise<void> {
+    return request(
+      `/api/diary/refeicoes?id=${id}`,
       { method: 'DELETE', authenticated: true },
       () => undefined,
     );

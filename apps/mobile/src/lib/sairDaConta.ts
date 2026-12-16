@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 
-import { esquecerAvisosLidos } from '@/lib/prefs';
+import { definirEntrarComDigital, esquecerAvisosLidos } from '@/lib/prefs';
 import { descartarTodosOsRascunhos } from '@/lib/rascunhoDeMedicamento';
 import { cancelarTodosOsLembretes } from '@/lib/reminders';
 
@@ -24,5 +24,7 @@ export async function limparDadosLocaisDaConta(): Promise<void> {
     cancelarTodosOsLembretes(),
     Notifications.dismissAllNotificationsAsync(),
     esquecerAvisosLidos(),
+    // A trava pela digital e de quem usa a conta: a proxima pessoa escolhe.
+    definirEntrarComDigital(false),
   ]);
 }

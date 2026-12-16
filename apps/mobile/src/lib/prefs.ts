@@ -106,6 +106,23 @@ export async function definirLembreteDeCompra(ligado: boolean): Promise<void> {
   await gravar(LEMBRETE_COMPRA, ligado ? 'true' : 'false');
 }
 
+/**
+ * "Entrar com a digital": o app pede a biometria ao abrir e ao voltar depois
+ * de alguns minutos fora (components/TravaBiometrica).
+ *
+ * Padrao DESLIGADO, ao contrario dos avisos: travar o app sem a pessoa pedir
+ * seria surpresa, e a tela de Ajustes so liga depois de uma digital aceita.
+ */
+const ENTRAR_COM_DIGITAL = 'pref_entrar_com_digital';
+
+export async function entrarComDigitalLigado(): Promise<boolean> {
+  return (await ler(ENTRAR_COM_DIGITAL)) === 'true';
+}
+
+export async function definirEntrarComDigital(ligado: boolean): Promise<void> {
+  await gravar(ENTRAR_COM_DIGITAL, ligado ? 'true' : 'false');
+}
+
 // ---------------------------------------------------------------------------
 // Estado de "lido" dos avisos
 //

@@ -473,7 +473,10 @@ export const symptomEntries = pgTable(
       .notNull()
       .references(() => profiles.id, { onDelete: 'cascade' }),
     /**
-     * 'febre' | 'dor' | 'nausea' | 'tosse' | 'humor' | 'sono'
+     * 'febre' | 'dor' | 'nausea' | 'tosse' | 'humor' | 'sono' | 'personalizado'
+     *
+     * 'personalizado' e um tipo criado pela familia (symptom_custom_kinds): o
+     * nome dele vem de custom_kind_id, e a escala e a generica de intensidade.
      *
      * SEM ACENTO no valor guardado, e isso e licao de casa: `medications.form`
      * gravou 'cápsula' acentuado e obrigou o aplicativo a normalizar antes de
@@ -514,6 +517,13 @@ export const symptomEntries = pgTable(
      */
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
     note: text('note'),
+    /** So quando kind = 'personalizado' (check abaixo). Arquivar o tipo nao apaga o registro. */
+    customKindId: uuid('custom_kind_id').references(() => symptomCustomKinds.id),
+    /**
+     * A refeicao que a familia marcou como suspeita ("comeu algo antes?").
+     * `set null`: apagar a refeicao nao apaga o sintoma, so desfaz o vinculo.
+     */
+    mealEntryId: uuid('meal_entry_id').references(() => mealEntries.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     /**
      * NAO EXISTE `updatedAt`, e nao existe PATCH. A tela cria e apaga;
@@ -539,7 +549,11 @@ export const symptomEntries = pgTable(
     index('symptom_entries_profile_occurred_idx').on(t.profileId, t.occurredAt),
     check(
       'symptom_entries_kind',
-      sql`${t.kind} in ('febre', 'dor', 'nausea', 'tosse', 'humor', 'sono')`,
+      sql`${t.kind} in ('febre', 'dor', 'nausea', 'tosse', 'humor', 'sono', 'personalizado')`,
+    ),
+    check(
+      'symptom_entries_custom_kind',
+      sql`(${t.kind} = 'personalizado') = (${t.customKindId} IS NOT NULL)`,
     ),
     check('symptom_entries_intensity', sql`${t.intensity} between 1 and 5`),
     /**
@@ -551,6 +565,73 @@ export const symptomEntries = pgTable(
     check(
       'symptom_entries_temperature',
       sql`${t.temperatureC} IS NULL OR (${t.kind} = 'febre' AND ${t.temperatureC} >= 30 AND ${t.temperatureC} <= 45)`,
+    ),
+  ],
+);
+
+/**
+ * Tipos de sintoma criados pela familia ("dor de barriga", "tontura"...).
+ *
+ * Por CONTA, nao por pessoa: o tipo criado para um filho serve para os outros.
+ * Remover ARQUIVA (archived_at): o tipo some dos botoes, e os registros antigos
+ * continuam com o nome. Nome unico por conta entre os ativos, sem diferenciar
+ * maiusculas.
+ */
+export const symptomCustomKinds = pgTable(
+  'symptom_custom_kinds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    label: text('label').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('symptom_custom_kinds_user_label_uq')
+      .on(t.userId, sql`lower(${t.label})`)
+      .where(sql`${t.archivedAt} IS NULL`),
+    check('symptom_custom_kinds_label', sql`char_length(${t.label}) between 1 and 40`),
+  ],
+);
+
+/**
+ * O diario de REFEICOES: o que a pessoa comeu, quando, com foto opcional.
+ *
+ * Existe para cruzar com os sintomas (symptom_entries.meal_entry_id): "dor de
+ * barriga depois do almoco". Foto como data URI JPEG reduzida (~640 px), como
+ * as outras fotos do projeto; a listagem NAO devolve a foto, so hasPhoto.
+ *
+ * LGPD: dado de saude. Cascata a partir de `profiles`. Sem PATCH: corrigir e
+ * apagar e registrar de novo, como nos outros diarios.
+ */
+export const mealEntries = pgTable(
+  'meal_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    profileId: uuid('profile_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    /** 'cafe' | 'almoco' | 'lanche' | 'jantar' | 'ceia' | 'outro' — ASCII. */
+    kind: text('kind').notNull(),
+    description: text('description').notNull(),
+    photo: text('photo'),
+    /** Sem defaultNow(): o aparelho manda o instante com o fuso. */
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    note: text('note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('meal_entries_profile_occurred_idx').on(t.profileId, t.occurredAt),
+    check(
+      'meal_entries_kind',
+      sql`${t.kind} in ('cafe', 'almoco', 'lanche', 'jantar', 'ceia', 'outro')`,
+    ),
+    check('meal_entries_description', sql`char_length(${t.description}) between 1 and 300`),
+    check(
+      'meal_entries_photo',
+      sql`${t.photo} IS NULL OR (length(${t.photo}) <= 150000 AND ${t.photo} LIKE 'data:image/jpeg%')`,
     ),
   ],
 );

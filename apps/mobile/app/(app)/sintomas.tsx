@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   PixelRatio,
   Pressable,
   ScrollView,
@@ -16,8 +17,16 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ApiRequestError } from '@/api/client';
-import { healthApi, type Profile, type SymptomEntry, type SymptomKind } from '@/api/health';
+import {
+  healthApi,
+  type CustomSymptomKind,
+  type MealEntry,
+  type Profile,
+  type SymptomEntry,
+} from '@/api/health';
+import { DiarioDeRefeicoes } from '@/components/DiarioDeRefeicoes';
 import { EscalaDeCinco } from '@/components/EscalaDeCinco';
+import { MiniaturaDeRefeicao } from '@/components/MiniaturaDeRefeicao';
 import { FormField } from '@/components/FormField';
 import { GraficoDeBarras } from '@/components/GraficoDeBarras';
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -36,8 +45,13 @@ import {
   momentoDoRegistro,
   momentoEscolhido,
   quantosNaJanela,
+  refeicaoCurta,
+  refeicoesAntesDe,
+  rotuloDaRefeicao,
   tipoDe,
+  tipoPersonalizado,
   TIPOS_DE_SINTOMA,
+  type DefinicaoDeTipo,
 } from '@/lib/diarioDeSintomas';
 import { hora } from '@/lib/posologia';
 import { messageForError } from '@gestao/shared';
@@ -48,6 +62,11 @@ import { Icone, type NomeIcone } from '@/components/Icone';
 const ESPACO_BARRA = 96;
 /** Quantos registros a linha do tempo mostra antes de "mostrar mais". */
 const VISIVEIS = 5;
+
+/** Chave de selecao: a chave do tipo fixo, ou `p:<id>` para um personalizado. */
+function chaveDe(t: DefinicaoDeTipo): string {
+  return t.customKindId ? `p:${t.customKindId}` : t.chave;
+}
 
 /**
  * Diario de sintomas.
@@ -75,8 +94,18 @@ export default function SintomasScreen() {
   const [erroDoHistorico, setErroDoHistorico] = useState<string | null>(null);
   const [erroGeral, setErroGeral] = useState<string | null>(null);
   const [todos, setTodos] = useState(false);
+  const [aba, setAba] = useState<'sintomas' | 'refeicoes'>('sintomas');
 
-  const [tipo, setTipo] = useState<SymptomKind | null>(null);
+  const [personalizados, setPersonalizados] = useState<CustomSymptomKind[]>([]);
+  const [refeicoes, setRefeicoes] = useState<MealEntry[]>([]);
+  const [erroDasRefeicoes, setErroDasRefeicoes] = useState<string | null>(null);
+  const [refeicaoId, setRefeicaoId] = useState<string | null>(null);
+  const [novoAberto, setNovoAberto] = useState(false);
+  const [novoNome, setNovoNome] = useState('');
+  const [criandoTipo, setCriandoTipo] = useState(false);
+
+  /** O tipo escolhido: chave fixa ('febre') ou `p:<id>` de um personalizado. */
+  const [tipo, setTipo] = useState<string | null>(null);
   const [intensidade, setIntensidade] = useState<number | null>(null);
   const [temperatura, setTemperatura] = useState('');
   const [dia, setDia] = useState<'hoje' | 'ontem'>('hoje');
@@ -94,6 +123,12 @@ export default function SintomasScreen() {
   const empilhar = PixelRatio.getFontScale() >= 1.3;
 
   const carregarPessoas = useCallback(async () => {
+    // Os tipos criados pela familia: falha aqui nao derruba a tela, so deixa
+    // a grade com os seis fixos.
+    void healthApi
+      .listCustomSymptomKinds()
+      .then(setPersonalizados)
+      .catch(() => undefined);
     try {
       const lista = await healthApi.listProfiles();
       setPerfis(lista);
@@ -131,20 +166,38 @@ export default function SintomasScreen() {
     }, [carregarPessoas]),
   );
 
+  const carregarRefeicoes = useCallback(async (quem: string | null) => {
+    if (!quem) return;
+    setErroDasRefeicoes(null);
+    try {
+      const lista = await healthApi.listMeals({
+        profileId: quem,
+        from: startOfDay(subDays(new Date(), 29)),
+        to: endOfDay(new Date()),
+      });
+      setRefeicoes(lista);
+    } catch (e) {
+      setErroDasRefeicoes(messageForError(e instanceof ApiRequestError ? e.code : undefined));
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       void carregarHistorico(perfilId);
-    }, [carregarHistorico, perfilId]),
+      void carregarRefeicoes(perfilId);
+    }, [carregarHistorico, carregarRefeicoes, perfilId]),
   );
 
   function trocarPessoa(id: string | null) {
     setPerfilId(id);
     // Deixar na tela os registros da pessoa anterior seria mentira.
     setRegistros([]);
+    setRefeicoes([]);
+    setRefeicaoId(null);
     setTodos(false);
   }
 
-  function escolherTipo(novo: SymptomKind) {
+  function escolherTipo(novo: string) {
     // Tocar de novo NAO desmarca: diferente do SelectField, aqui desmarcar
     // jogaria fora a escala e a observacao ja digitadas.
     if (novo === tipo) return;
@@ -159,7 +212,62 @@ export default function SintomasScreen() {
     }
   }
 
-  const definicao = tipo ? tipoDe(tipo) : null;
+  const tiposPersonalizados = personalizados.map(tipoPersonalizado);
+  const definicao: DefinicaoDeTipo | null = !tipo
+    ? null
+    : tipo.startsWith('p:')
+      ? (tiposPersonalizados.find((t) => chaveDe(t) === tipo) ?? null)
+      : tipoDe(tipo);
+
+  async function criarTipo() {
+    const nome = novoNome.trim();
+    if (!nome) return;
+    setCriandoTipo(true);
+    try {
+      const criado = await healthApi.createCustomSymptomKind(nome);
+      setPersonalizados((atual) =>
+        atual.some((k) => k.id === criado.id) ? atual : [...atual, criado],
+      );
+      setNovoAberto(false);
+      setNovoNome('');
+      escolherTipo(`p:${criado.id}`);
+    } catch (e) {
+      Alert.alert(
+        'Não consegui criar',
+        messageForError(e instanceof ApiRequestError ? e.code : undefined),
+      );
+    } finally {
+      setCriandoTipo(false);
+    }
+  }
+
+  function removerTipo(t: DefinicaoDeTipo) {
+    if (!t.customKindId) return;
+    const id = t.customKindId;
+    Alert.alert(
+      `Remover "${t.rotulo}" da lista?`,
+      'Os registros já feitos continuam no histórico.',
+      [
+        { text: 'Fechar', style: 'cancel' },
+        {
+          text: 'Remover',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await healthApi.archiveCustomSymptomKind(id);
+              setPersonalizados((atual) => atual.filter((k) => k.id !== id));
+              if (tipo === `p:${id}`) setTipo(null);
+            } catch (e) {
+              Alert.alert(
+                'Não consegui remover',
+                messageForError(e instanceof ApiRequestError ? e.code : undefined),
+              );
+            }
+          },
+        },
+      ],
+    );
+  }
 
   const temperaturaNumero = Number(temperatura.replace(',', '.'));
   const erroDaTemperatura =
@@ -184,15 +292,23 @@ export default function SintomasScreen() {
       : undefined;
 
   const podeSalvar =
-    !!perfilId && !!tipo && intensidade != null && !erroDaTemperatura && !erroDoHorario;
+    !!perfilId && !!definicao && intensidade != null && !erroDaTemperatura && !erroDoHorario;
+
+  // "Comeu algo antes?": as refeicoes da pessoa nas horas anteriores ao sintoma.
+  const suspeitas =
+    perfilId && definicao ? refeicoesAntesDe(quando ?? agora, perfilId, refeicoes) : [];
+  // Mudou a hora e a refeicao marcada saiu da janela: o vinculo cai junto.
+  const refeicaoMarcada = suspeitas.some((m) => m.id === refeicaoId) ? refeicaoId : null;
 
   async function salvar() {
-    if (!podeSalvar || !quando || !tipo || intensidade == null || !perfilId) return;
+    if (!podeSalvar || !quando || !definicao || intensidade == null || !perfilId) return;
     setSalvando(true);
     try {
       const criado = await healthApi.createSymptom({
         profileId: perfilId,
-        kind: tipo,
+        kind: definicao.chave,
+        customKindId: definicao.customKindId ?? null,
+        mealEntryId: refeicaoMarcada,
         intensity: intensidade,
         occurredAt: quando.toISOString(),
         temperatureC: tipo === 'febre' && temperatura.trim() !== '' ? temperaturaNumero : null,
@@ -203,6 +319,7 @@ export default function SintomasScreen() {
       setIntensidade(null);
       setTemperatura('');
       setNota('');
+      setRefeicaoId(null);
       setDia('hoje');
       setHorario(hora(new Date()));
       setSalvoAs(hora(quando));
@@ -301,6 +418,56 @@ export default function SintomasScreen() {
               />
             </View>
 
+            <View style={styles.abas} accessibilityRole="tablist">
+              {(
+                [
+                  ['sintomas', 'Sintomas', 'activity'],
+                  ['refeicoes', 'Refeições', 'coffee'],
+                ] as const
+              ).map(([chave, rotulo, icone]) => {
+                const ativa = aba === chave;
+                return (
+                  <Pressable
+                    key={chave}
+                    onPress={() => setAba(chave)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: ativa }}
+                    style={[styles.aba, ativa && styles.abaAtiva]}
+                  >
+                    <Feather
+                      name={icone}
+                      size={16}
+                      color={ativa ? colors.onAccent : colors.sectionTitle}
+                    />
+                    <Text style={[styles.abaTexto, ativa && styles.abaTextoAtivo]}>{rotulo}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {aba === 'refeicoes' && perfilId ? (
+              <DiarioDeRefeicoes
+                perfilId={perfilId}
+                refeicoes={refeicoes}
+                erro={erroDasRefeicoes}
+                onRecarregar={() => void carregarRefeicoes(perfilId)}
+                onCriada={(m) =>
+                  setRefeicoes((atual) =>
+                    [m, ...atual].sort(
+                      (a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
+                    ),
+                  )
+                }
+                onApagada={(id) => {
+                  setRefeicoes((atual) => atual.filter((m) => m.id !== id));
+                  // O servidor desfaz o vinculo (set null); a tela acompanha.
+                  setRegistros((atual) =>
+                    atual.map((r) => (r.meal?.id === id ? { ...r, meal: null } : r)),
+                  );
+                }}
+              />
+            ) : (
+            <>
             <SurfaceCard style={styles.bloco}>
               <Text style={styles.blocoTitulo} accessibilityRole="header">
                 Como você está se sentindo hoje?
@@ -311,14 +478,19 @@ export default function SintomasScreen() {
                 accessibilityRole="radiogroup"
                 accessibilityLabel="Tipo de registro"
               >
-                {TIPOS_DE_SINTOMA.map((t) => {
-                  const ativo = t.chave === tipo;
+                {[...TIPOS_DE_SINTOMA, ...tiposPersonalizados].map((t) => {
+                  const chave = chaveDe(t);
+                  const ativo = chave === tipo;
                   return (
                     <Pressable
-                      key={t.chave}
-                      onPress={() => escolherTipo(t.chave)}
+                      key={chave}
+                      onPress={() => escolherTipo(chave)}
+                      onLongPress={t.customKindId ? () => removerTipo(t) : undefined}
                       accessibilityRole="radio"
                       accessibilityLabel={t.rotulo}
+                      accessibilityHint={
+                        t.customKindId ? 'Segure para remover da lista.' : undefined
+                      }
                       accessibilityState={{ checked: ativo }}
                       style={styles.item}
                     >
@@ -344,9 +516,25 @@ export default function SintomasScreen() {
                     </Pressable>
                   );
                 })}
+                <Pressable
+                  onPress={() => setNovoAberto(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Novo sintoma"
+                  accessibilityHint="Crie um sintoma que não está na lista."
+                  style={styles.item}
+                >
+                  <View style={[styles.circulo, styles.circuloNovo]}>
+                    <Feather name="plus" size={24} color={colors.accentGreen} />
+                  </View>
+                  <Text style={styles.itemRotulo}>Novo</Text>
+                </Pressable>
               </View>
 
-              {!tipo ? <Text style={styles.apoio}>Escolha o que você quer anotar.</Text> : null}
+              {!tipo ? (
+                <Text style={styles.apoio}>
+                  Escolha o que você quer anotar. Não achou? Toque em "Novo".
+                </Text>
+              ) : null}
             </SurfaceCard>
 
             {definicao ? (
@@ -447,6 +635,51 @@ export default function SintomasScreen() {
                     />
                   ) : null}
 
+                  {suspeitas.length > 0 ? (
+                    <View style={styles.suspeitas}>
+                      <Text style={styles.rotulo}>Comeu algo antes?</Text>
+                      <Text style={styles.apoioSuspeitas}>
+                        Refeições das 6 horas anteriores. Marque se acha que tem relação.
+                      </Text>
+                      <View accessibilityRole="radiogroup" accessibilityLabel="Refeição suspeita">
+                        {suspeitas.map((m) => {
+                          const marcada = m.id === refeicaoMarcada;
+                          return (
+                            <Pressable
+                              key={m.id}
+                              onPress={() => {
+                                setRefeicaoId(marcada ? null : m.id);
+                                setSalvoAs(null);
+                              }}
+                              accessibilityRole="radio"
+                              accessibilityState={{ checked: marcada }}
+                              accessibilityLabel={`${refeicaoCurta(m)}: ${m.description}`}
+                              style={[styles.suspeita, marcada && styles.suspeitaMarcada]}
+                            >
+                              <MiniaturaDeRefeicao
+                                id={m.id}
+                                kind={m.kind}
+                                hasPhoto={m.hasPhoto}
+                                size={44}
+                              />
+                              <View style={styles.suspeitaTextos}>
+                                <Text style={styles.suspeitaTitulo}>{refeicaoCurta(m)}</Text>
+                                <Text style={styles.suspeitaDescricao} numberOfLines={1}>
+                                  {m.description}
+                                </Text>
+                              </View>
+                              <Feather
+                                name={marcada ? 'check-circle' : 'circle'}
+                                size={22}
+                                color={marcada ? colors.accentGreen : colors.textPlaceholder}
+                              />
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ) : null}
+
                   <FormField
                     label="Observações"
                     value={nota}
@@ -529,7 +762,7 @@ export default function SintomasScreen() {
                     onPress={() => apagar(r)}
                     accessible
                     accessibilityRole="button"
-                    accessibilityLabel={`${momentoDoRegistro(r, agora)}. ${descricaoDoRegistro(r)}.${r.note ? ` Observação: ${r.note}.` : ''}`}
+                    accessibilityLabel={`${momentoDoRegistro(r, agora)}. ${descricaoDoRegistro(r)}.${r.meal ? ` Depois de: ${rotuloDaRefeicao(r.meal.kind)}.` : ''}${r.note ? ` Observação: ${r.note}.` : ''}`}
                     accessibilityHint="Toque para apagar este registro."
                     style={({ pressed }) => [styles.linha, pressed && styles.pressionado]}
                   >
@@ -543,6 +776,11 @@ export default function SintomasScreen() {
                     <View style={styles.linhaTextos}>
                       <Text style={styles.linhaQuando}>{momentoDoRegistro(r, agora)}</Text>
                       <Text style={styles.linhaDescricao}>{descricaoDoRegistro(r)}</Text>
+                      {r.meal ? (
+                        <Text style={styles.linhaRefeicao} numberOfLines={1}>
+                          depois de: {refeicaoCurta(r.meal)} · {r.meal.description}
+                        </Text>
+                      ) : null}
                       {r.note ? (
                         <Text style={styles.linhaNota} numberOfLines={2}>
                           {r.note}
@@ -567,9 +805,52 @@ export default function SintomasScreen() {
                 ) : null}
               </SurfaceCard>
             )}
+            </>
+            )}
           </>
         )}
       </ScrollView>
+
+      <Modal
+        visible={novoAberto}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNovoAberto(false)}
+      >
+        <Pressable style={styles.fundoModal} onPress={() => setNovoAberto(false)}>
+          <Pressable style={styles.painelModal} onPress={(e) => e.stopPropagation()}>
+            <Text style={styles.blocoTitulo} accessibilityRole="header">
+              Novo sintoma
+            </Text>
+            <FormField
+              label="Nome do sintoma"
+              value={novoNome}
+              onChangeText={setNovoNome}
+              placeholder="Ex.: dor de barriga, tontura"
+              maxLength={40}
+              autoFocus
+              editable={!criandoTipo}
+              hint="Ele fica na lista para os próximos registros da família."
+              onSubmitEditing={() => void criarTipo()}
+              returnKeyType="done"
+            />
+            <PrimaryButton
+              title="Criar e usar"
+              onPress={() => void criarTipo()}
+              loading={criandoTipo}
+              disabled={!novoNome.trim() || criandoTipo}
+            />
+            <Pressable
+              onPress={() => setNovoAberto(false)}
+              accessibilityRole="button"
+              hitSlop={12}
+              style={styles.cancelarModal}
+            >
+              <Text style={styles.link}>Cancelar</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -599,6 +880,65 @@ const styles = StyleSheet.create({
     backgroundColor: colors.pillTablet,
   },
   circuloAtivo: { backgroundColor: colors.chipActive },
+  circuloNovo: {
+    backgroundColor: colors.onAccent,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.accentGreen,
+  },
+  abas: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+    backgroundColor: colors.surfaceCard,
+    borderRadius: radii.pill,
+    padding: spacing.xs,
+  },
+  aba: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radii.pill,
+    paddingVertical: spacing.md,
+  },
+  abaAtiva: { backgroundColor: colors.accentGreen },
+  abaTexto: { fontFamily: fonts.bold, fontSize: 15, color: colors.sectionTitle },
+  abaTextoAtivo: { color: colors.onAccent },
+  suspeitas: { marginBottom: spacing.md },
+  apoioSuspeitas: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.textSecondary,
+    marginBottom: spacing.sm,
+  },
+  suspeita: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.sm,
+    borderRadius: radii.card - 8,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    marginBottom: spacing.xs,
+  },
+  suspeitaMarcada: { backgroundColor: colors.onAccent, borderColor: colors.accentGreen },
+  suspeitaTextos: { flex: 1 },
+  suspeitaTitulo: { fontFamily: fonts.bold, fontSize: 14, color: colors.sectionTitle },
+  suspeitaDescricao: { fontFamily: fonts.regular, fontSize: 13, color: colors.textSecondary },
+  fundoModal: {
+    flex: 1,
+    backgroundColor: 'rgba(30, 38, 22, 0.45)',
+    justifyContent: 'center',
+    padding: spacing.xl,
+  },
+  painelModal: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.card,
+    padding: spacing.lg,
+  },
+  cancelarModal: { alignItems: 'center' },
   itemRotulo: {
     fontFamily: fonts.bold,
     fontSize: 13,
@@ -713,6 +1053,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.textSecondary,
     marginTop: 1,
+  },
+  linhaRefeicao: {
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+    color: colors.accentGreen,
+    marginTop: 2,
   },
   linhaNota: {
     fontFamily: fonts.regular,

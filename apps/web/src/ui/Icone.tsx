@@ -112,6 +112,11 @@ import {
   BadgeCheck,
   Download,
   Printer,
+  Apple,
+  Coffee,
+  CupSoda,
+  Utensils,
+  Fingerprint,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 
@@ -154,6 +159,7 @@ const MAPA: Record<string, LucideIcon> = {
   'chevron-left': ChevronLeft,
   'chevron-right': ChevronRight,
   clock: Clock,
+  coffee: Coffee,
   copy: Copy,
   download: Download,
   printer: Printer,
@@ -229,6 +235,10 @@ const MAPA: Record<string, LucideIcon> = {
   'mci:account-group': Users,
   'mci:calendar-plus': CalendarPlus,
   'mci:check-decagram': BadgeCheck,
+  'mci:cup-outline': CupSoda,
+  'mci:food-apple-outline': Apple,
+  'mci:silverware-fork-knife': Utensils,
+  'mci:fingerprint': Fingerprint,
   'mci:dots-horizontal': Ellipsis,
   'mci:head-alert-outline': Brain,
   'mci:heart': Heart,

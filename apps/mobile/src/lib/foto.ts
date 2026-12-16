@@ -51,6 +51,28 @@ const TETO_DOCUMENTO = 400_000;
  */
 const QUALIDADES_DOCUMENTO = [0.7, 0.55, 0.4];
 
+/** Calibragem de uma foto reduzida pelo maior lado, sem recorte. */
+type Calibragem = { lado: number; ladoReduzido: number; teto: number; qualidades: number[] };
+
+const DOCUMENTO: Calibragem = {
+  lado: LADO_DOCUMENTO,
+  ladoReduzido: LADO_DOCUMENTO_REDUZIDO,
+  teto: TETO_DOCUMENTO,
+  qualidades: QUALIDADES_DOCUMENTO,
+};
+
+/**
+ * FOTO DE REFEICAO: o prato so precisa ser reconhecivel, nao legivel. 640 px
+ * e ~90 KB, porque sao ate tres por dia por pessoa guardadas no banco. O
+ * servidor aceita 150 000 caracteres; o teto daqui fica antes.
+ */
+const REFEICAO: Calibragem = {
+  lado: 640,
+  ladoReduzido: 480,
+  teto: 120_000,
+  qualidades: [0.6, 0.45, 0.35],
+};
+
 /**
  * Teto de caracteres do data URI.
  *
@@ -204,11 +226,32 @@ export async function escolherFotoDeDocumento(
     if (escolha === 'permissao') return { ok: false, motivo: 'permissao' };
     if (!escolha) return { ok: false, motivo: 'cancelado' };
 
-    const dataUri = await prepararDocumento(escolha);
+    const dataUri = await prepararPeloMaiorLado(escolha, DOCUMENTO);
     return dataUri ? { ok: true, dataUri } : { ok: false, motivo: 'falha' };
   } catch {
     return { ok: false, motivo: 'falha' };
   }
+}
+
+/** A foto de uma refeicao: mesmo caminho do documento, bem mais leve. */
+export async function escolherFotoDeRefeicao(
+  origem: 'camera' | 'galeria',
+): Promise<ResultadoFoto> {
+  try {
+    const escolha = await abrirSeletor(origem, false);
+    if (escolha === 'permissao') return { ok: false, motivo: 'permissao' };
+    if (!escolha) return { ok: false, motivo: 'cancelado' };
+
+    const dataUri = await prepararPeloMaiorLado(escolha, REFEICAO);
+    return dataUri ? { ok: true, dataUri } : { ok: false, motivo: 'falha' };
+  } catch {
+    return { ok: false, motivo: 'falha' };
+  }
+}
+
+/** Como pedirFotoDeDocumento, para a foto da refeicao: ja com os avisos. */
+export function pedirFotoDeRefeicao(origem: 'camera' | 'galeria'): Promise<string | null> {
+  return pedirComAvisos(origem, escolherFotoDeRefeicao);
 }
 
 /**
@@ -224,8 +267,15 @@ export async function escolherFotoDeDocumento(
  * Negada a camera, oferece a galeria — e a recursao devolve a foto de la, se
  * houver, pelo mesmo caminho.
  */
-export async function pedirFotoDeDocumento(origem: 'camera' | 'galeria'): Promise<string | null> {
-  const escolha = await escolherFotoDeDocumento(origem);
+export function pedirFotoDeDocumento(origem: 'camera' | 'galeria'): Promise<string | null> {
+  return pedirComAvisos(origem, escolherFotoDeDocumento);
+}
+
+async function pedirComAvisos(
+  origem: 'camera' | 'galeria',
+  escolher: (origem: 'camera' | 'galeria') => Promise<ResultadoFoto>,
+): Promise<string | null> {
+  const escolha = await escolher(origem);
   if (escolha.ok) return escolha.dataUri;
   if (escolha.motivo === 'cancelado') return null;
 
@@ -236,7 +286,7 @@ export async function pedirFotoDeDocumento(origem: 'camera' | 'galeria'): Promis
         'Autorize a câmera nos ajustes do aparelho, ou escolha uma foto que já está na galeria.',
         [
           { text: 'Cancelar', style: 'cancel', onPress: () => resolve(null) },
-          { text: 'Escolher da galeria', onPress: () => resolve(pedirFotoDeDocumento('galeria')) },
+          { text: 'Escolher da galeria', onPress: () => resolve(pedirComAvisos('galeria', escolher)) },
           {
             text: 'Abrir ajustes',
             onPress: () => {
@@ -265,7 +315,7 @@ export async function pedirFotoDeDocumento(origem: 'camera' | 'galeria'): Promis
  * central do caminho de retrato cortaria as bordas do papel — onde ficam o
  * cabecalho e a assinatura.
  */
-async function prepararDocumento(uri: string): Promise<string | null> {
+async function prepararPeloMaiorLado(uri: string, c: Calibragem): Promise<string | null> {
   const original = await ImageManipulator.manipulate(uri).renderAsync();
   const maior = Math.max(original.width, original.height);
   if (maior <= 0) return null;
@@ -276,19 +326,19 @@ async function prepararDocumento(uri: string): Promise<string | null> {
     original.width >= original.height ? { width: alvo } : { height: alvo };
 
   let pronto =
-    maior > LADO_DOCUMENTO
-      ? await ImageManipulator.manipulate(original).resize(encolher(LADO_DOCUMENTO)).renderAsync()
+    maior > c.lado
+      ? await ImageManipulator.manipulate(original).resize(encolher(c.lado)).renderAsync()
       : original;
 
-  const cabe = await comprimirAte(pronto, TETO_DOCUMENTO, QUALIDADES_DOCUMENTO);
+  const cabe = await comprimirAte(pronto, c.teto, c.qualidades);
   if (cabe) return cabe;
 
   // Papel amassado, sombra, fundo texturizado: tudo isso engorda o JPEG. Antes
   // de desistir, vale um degrau a menos de resolucao — 1024 ainda da ~170 dpi
   // numa receita A5.
   pronto = await ImageManipulator.manipulate(pronto)
-    .resize(encolher(LADO_DOCUMENTO_REDUZIDO))
+    .resize(encolher(c.ladoReduzido))
     .renderAsync();
 
-  return comprimirAte(pronto, TETO_DOCUMENTO, QUALIDADES_DOCUMENTO);
+  return comprimirAte(pronto, c.teto, c.qualidades);
 }

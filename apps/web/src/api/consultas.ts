@@ -43,6 +43,11 @@ export const CHAVES = {
   contaComContagens: ['conta', 'contagens'] as const,
   acompanhantes: ['acompanhantes'] as const,
   sintomas: (perfilId: string | null) => ['sintomas', { perfilId }] as const,
+  /** Os tipos de sintoma criados pela familia (da conta, nao da pessoa). */
+  sintomasPersonalizados: ['sintomas', 'personalizados'] as const,
+  refeicoes: (perfilId: string | null) => ['refeicoes', { perfilId }] as const,
+  /** A foto de uma refeicao nao muda: fica em cache enquanto a aba estiver aberta. */
+  fotoDaRefeicao: (id: string) => ['refeicoes', 'foto', id] as const,
   /** Raiz de todas as medicoes: salvar o peso na ficha invalida todas. */
   medicoes: ['medicoes'] as const,
   medicoesDe: (perfilId: string | null, dias: number) => ['medicoes', { perfilId, dias }] as const,

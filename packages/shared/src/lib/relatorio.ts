@@ -1,7 +1,13 @@
 import { addDays, differenceInCalendarDays, endOfDay, min as menor, startOfDay, subDays } from 'date-fns';
 
 import type { Appointment, Dose, Measurement, Medication, Profile, SymptomEntry } from '../api/health';
-import { descricaoDoRegistro, TIPOS_DE_SINTOMA } from './diarioDeSintomas';
+import {
+  descricaoDoRegistro,
+  registroDoTipo,
+  TIPOS_DE_SINTOMA,
+  tipoPersonalizado,
+  type DefinicaoDeTipo,
+} from './diarioDeSintomas';
 import { descricaoDaMedicao, MOMENTOS_DA_GLICEMIA, resumoDoTipo, TIPOS_DE_MEDICAO, type ResumoDeMedicao } from './medicoes';
 import { cmParaAltura, idadeDescrita, pesoTexto } from './pessoa';
 import { doseNoSlot, hora, posologia, slotsDoDia, tituloDoMedicamento, vigenteHoje } from './posologia';
@@ -389,8 +395,18 @@ export function montarRelatorio(e: EntradaDoRelatorio): Relatorio {
 
 function resumirSintomas(registros: SymptomEntry[]): NonNullable<Relatorio['sintomas']> {
   const resumo: ResumoDeSintoma[] = [];
-  for (const t of TIPOS_DE_SINTOMA) {
-    const doTipo = registros.filter((r) => r.kind === t.chave);
+  // Os seis fixos e depois os criados pela familia, um por nome.
+  const personalizados = new Map<string, DefinicaoDeTipo>();
+  for (const r of registros) {
+    if (r.kind === 'personalizado' && r.customKindId && !personalizados.has(r.customKindId)) {
+      personalizados.set(
+        r.customKindId,
+        tipoPersonalizado({ id: r.customKindId, label: r.customKindLabel ?? 'Outro sintoma' }),
+      );
+    }
+  }
+  for (const t of [...TIPOS_DE_SINTOMA, ...personalizados.values()]) {
+    const doTipo = registros.filter((r) => registroDoTipo(r, t));
     if (doTipo.length === 0) continue;
     const valores = doTipo.map((r) => r.intensity);
     const extremo = t.direcao === 'pior' ? Math.max(...valores) : Math.min(...valores);

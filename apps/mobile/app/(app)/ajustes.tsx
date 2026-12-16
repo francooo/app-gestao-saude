@@ -29,11 +29,14 @@ import { UpdateCard } from '@/components/UpdateCard';
 import { usePlano } from '@/lib/avisosContext';
 import { resumoDoPlano } from '@/lib/plano';
 import {
+  definirEntrarComDigital,
   definirLembretesDeDose,
   definirNotificacoes,
+  entrarComDigitalLigado,
   lembretesDeDoseLigados,
   notificacoesLigadas,
 } from '@/lib/prefs';
+import { biometriaDisponivel, pedirDigital } from '@/lib/biometria';
 import { cancelarTodosOsLembretes, pedirPermissao } from '@/lib/reminders';
 import { backgrounds, colors, fonts, radii, spacing } from '@/theme';
 
@@ -70,6 +73,8 @@ export default function AjustesScreen() {
 
   const [notificacoes, setNotificacoes] = useState(true);
   const [lembretesDose, setLembretesDose] = useState(true);
+  const [digital, setDigital] = useState(false);
+  const [semDigital, setSemDigital] = useState<string | null>(null);
 
   const titular = perfis.find((p) => p.isAccountHolder) ?? perfis[0] ?? null;
 
@@ -98,6 +103,8 @@ export default function AjustesScreen() {
       void carregar();
       void notificacoesLigadas().then(setNotificacoes);
       void lembretesDeDoseLigados().then(setLembretesDose);
+      void entrarComDigitalLigado().then(setDigital);
+      void biometriaDisponivel().then((d) => setSemDigital(d.ok ? null : d.motivo));
     }, [carregar]),
   );
 
@@ -127,6 +134,22 @@ export default function AjustesScreen() {
     // Cancela tudo na hora. A reconciliacao das telas volta a agendar quando a
     // chave estiver ligada de novo.
     if (!valor) await cancelarTodosOsLembretes();
+  }
+
+  /**
+   * Ligar pede a digital uma vez ANTES de gravar: assim ninguem liga uma trava
+   * que nao consegue abrir. Desligar nao pede (quem esta aqui ja entrou).
+   */
+  async function alternarDigital(valor: boolean) {
+    if (valor) {
+      const ok = await pedirDigital('Confirme a digital para ligar');
+      if (!ok) {
+        setDigital(false);
+        return;
+      }
+    }
+    setDigital(valor);
+    await definirEntrarComDigital(valor);
   }
 
   async function alternarLembretesDose(valor: boolean) {
@@ -264,6 +287,15 @@ export default function AjustesScreen() {
               onChange={(v) => void alternarLembretesDose(v)}
               desabilitado={!notificacoes}
               motivoDesabilitado="Ative as notificações para usar"
+            />
+            <SettingsRow
+              marcador={<IconTile icone="mci:fingerprint" {...VERDE} />}
+              rotulo="Entrar com a digital"
+              acessorio="interruptor"
+              ligado={digital && !semDigital}
+              onChange={(v) => void alternarDigital(v)}
+              desabilitado={!!semDigital}
+              motivoDesabilitado={semDigital ?? undefined}
             />
             {/* Fora da chave de notificacoes: o WhatsApp chega no celular de
                 OUTRA pessoa, e silenciar este aparelho nao deve cala-lo. */}

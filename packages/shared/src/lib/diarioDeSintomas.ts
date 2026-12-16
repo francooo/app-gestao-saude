@@ -1,6 +1,6 @@
 import { isSameDay, startOfDay, subDays } from 'date-fns';
 
-import type { SymptomEntry, SymptomKind } from '../api/health';
+import type { MealKind, SymptomEntry, SymptomKind } from '../api/health';
 import { diaCurto, hora } from './posologia';
 
 /**
@@ -40,6 +40,8 @@ export type DefinicaoDeTipo = {
    * mesmo eixo.
    */
   direcao: 'pior' | 'melhor';
+  /** So nos tipos criados pela familia: qual deles (chave = 'personalizado'). */
+  customKindId?: string;
 };
 
 const INTENSIDADE = ['Muito leve', 'Leve', 'Moderada', 'Forte', 'Muito forte'] as const;
@@ -84,6 +86,36 @@ export function tipoDe(chave: string): DefinicaoDeTipo | null {
   return TIPOS_DE_SINTOMA.find((t) => t.chave === chave) ?? null;
 }
 
+/**
+ * Um sintoma criado pela familia ("Dor de barriga") vira um tipo como os
+ * outros: escala de intensidade, direcao 'pior', icone generico.
+ */
+export function tipoPersonalizado(kind: { id: string; label: string }): DefinicaoDeTipo {
+  return {
+    chave: 'personalizado',
+    rotulo: kind.label,
+    icone: 'activity',
+    nomeDaEscala: 'Intensidade',
+    degraus: INTENSIDADE,
+    direcao: 'pior',
+    customKindId: kind.id,
+  };
+}
+
+/** O registro e deste tipo? Nos personalizados, compara tambem qual deles. */
+export function registroDoTipo(r: SymptomEntry, tipo: DefinicaoDeTipo): boolean {
+  if (r.kind !== tipo.chave) return false;
+  return tipo.chave !== 'personalizado' || r.customKindId === tipo.customKindId;
+}
+
+/** O tipo de um registro, inclusive os personalizados (pelo nome que veio no registro). */
+export function tipoDoRegistro(r: SymptomEntry): DefinicaoDeTipo | null {
+  if (r.kind === 'personalizado') {
+    return tipoPersonalizado({ id: r.customKindId ?? '', label: r.customKindLabel ?? 'Outro sintoma' });
+  }
+  return tipoDe(r.kind);
+}
+
 /** "Hoje", "Ontem", "26/09". */
 export function rotuloDoDia(d: Date, agora: Date): string {
   if (isSameDay(d, agora)) return 'Hoje';
@@ -97,7 +129,7 @@ export function rotuloDoDia(d: Date, agora: Date): string {
  * Humor e sono usam dois-pontos porque "Humor bem" nao e portugues.
  */
 export function descricaoDoRegistro(r: SymptomEntry): string {
-  const t = tipoDe(r.kind);
+  const t = tipoDoRegistro(r);
   if (!t) return 'Registro';
 
   const grau = t.degraus[Math.min(Math.max(r.intensity, 1), 5) - 1]!.toLowerCase();
@@ -148,7 +180,7 @@ export function barrasDaJanela(
   agora: Date,
   dias: number,
 ): Barra[] {
-  const doTipo = registros.filter((r) => r.kind === tipo.chave);
+  const doTipo = registros.filter((r) => registroDoTipo(r, tipo));
   const barras: Barra[] = [];
 
   for (let i = dias - 1; i >= 0; i--) {
@@ -179,7 +211,7 @@ export function barrasDaJanela(
 
 /** Quantos registros daquele tipo existem na janela — decide se o grafico aparece. */
 export function quantosNaJanela(registros: SymptomEntry[], tipo: DefinicaoDeTipo): number {
-  return registros.filter((r) => r.kind === tipo.chave).length;
+  return registros.filter((r) => registroDoTipo(r, tipo)).length;
 }
 
 export function legendaDoGrafico(tipo: DefinicaoDeTipo): string {
@@ -238,4 +270,58 @@ export function momentoEscolhido(dia: 'hoje' | 'ontem', horaTexto: string, agora
   const base = dia === 'hoje' ? new Date(agora) : subDays(agora, 1);
   base.setHours(h ?? 0, m ?? 0, 0, 0);
   return base;
+}
+
+// ---------------------------------------------------------------------------
+// Refeicoes
+// ---------------------------------------------------------------------------
+
+export const TIPOS_DE_REFEICAO: readonly { chave: MealKind; rotulo: string; icone: NomeIcone }[] = [
+  { chave: 'cafe', rotulo: 'Café da manhã', icone: 'coffee' },
+  { chave: 'almoco', rotulo: 'Almoço', icone: 'sun' },
+  { chave: 'lanche', rotulo: 'Lanche', icone: 'mci:food-apple-outline' },
+  { chave: 'jantar', rotulo: 'Jantar', icone: 'moon' },
+  { chave: 'ceia', rotulo: 'Ceia', icone: 'mci:cup-outline' },
+  { chave: 'outro', rotulo: 'Outro', icone: 'mci:silverware-fork-knife' },
+];
+
+export function rotuloDaRefeicao(kind: string): string {
+  return TIPOS_DE_REFEICAO.find((t) => t.chave === kind)?.rotulo ?? 'Refeição';
+}
+
+/** O tipo provavel pela hora: so uma sugestao, a pessoa troca com um toque. */
+export function refeicaoPelaHora(d: Date): MealKind {
+  const minutos = d.getHours() * 60 + d.getMinutes();
+  if (minutos >= 5 * 60 && minutos < 10 * 60 + 30) return 'cafe';
+  if (minutos < 15 * 60 && minutos >= 10 * 60 + 30) return 'almoco';
+  if (minutos < 18 * 60 && minutos >= 15 * 60) return 'lanche';
+  if (minutos < 21 * 60 + 30 && minutos >= 18 * 60) return 'jantar';
+  return 'ceia';
+}
+
+/** Quantas horas antes do sintoma uma refeicao entra como suspeita. */
+export const HORAS_DE_SUSPEITA = 6;
+
+/**
+ * As refeicoes da pessoa nas horas ANTERIORES ao sintoma, da mais recente para
+ * a mais antiga. O servidor recusa refeicao de outra pessoa ou posterior.
+ */
+export function refeicoesAntesDe<R extends { profileId: string; occurredAt: string }>(
+  momento: Date,
+  profileId: string,
+  refeicoes: R[],
+  horas: number = HORAS_DE_SUSPEITA,
+): R[] {
+  const inicio = momento.getTime() - horas * 60 * 60 * 1000;
+  return refeicoes
+    .filter((r) => {
+      const t = new Date(r.occurredAt).getTime();
+      return r.profileId === profileId && t <= momento.getTime() && t >= inicio;
+    })
+    .sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
+}
+
+/** "Almoço 12:30", para o "depois de:" do historico. */
+export function refeicaoCurta(m: { kind: string; occurredAt: string }): string {
+  return `${rotuloDaRefeicao(m.kind)} ${hora(new Date(m.occurredAt))}`;
 }

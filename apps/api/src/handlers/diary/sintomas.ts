@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, lte, ne } from 'drizzle-orm';
 
 import {
   API_ERROR,
@@ -8,10 +8,15 @@ import {
   symptomQuerySchema,
 } from '../../contracts';
 import { db } from '../../db/client';
-import { profiles, symptomEntries } from '../../db/schema';
+import { mealEntries, profiles, symptomCustomKinds, symptomEntries } from '../../db/schema';
 import type { AuthContext } from '../../lib/auth';
 import { fail, json, parseBody, parseQuery } from '../../lib/http';
-import { perfilDaConta, sintomaDaConta } from '../../lib/ownership';
+import {
+  perfilDaConta,
+  refeicaoDaConta,
+  sintomaDaConta,
+  tipoPersonalizadoDaConta,
+} from '../../lib/ownership';
 import { serializarSintoma } from '../../lib/serialize';
 
 /**
@@ -71,14 +76,26 @@ async function listar(req: VercelRequest, res: VercelResponse, userId: string) {
     filtros.push(eq(symptomEntries.profileId, perfil));
   }
 
+  // O app 0.4.0 so conhece os seis tipos fixos: um 'personalizado' quebraria
+  // a validacao da tela inteira. So quem manda versao=2 recebe esses.
+  if (q.versao !== '2') filtros.push(ne(symptomEntries.kind, 'personalizado'));
+
   const linhas = await db
     .select({
       registro: symptomEntries,
       profileName: profiles.fullName,
       profileColor: profiles.avatarColor,
+      customKindLabel: symptomCustomKinds.label,
+      mealId: mealEntries.id,
+      mealKind: mealEntries.kind,
+      mealDescription: mealEntries.description,
+      mealOccurredAt: mealEntries.occurredAt,
+      mealHasPhoto: isNotNull(mealEntries.photo),
     })
     .from(symptomEntries)
     .innerJoin(profiles, eq(profiles.id, symptomEntries.profileId))
+    .leftJoin(symptomCustomKinds, eq(symptomCustomKinds.id, symptomEntries.customKindId))
+    .leftJoin(mealEntries, eq(mealEntries.id, symptomEntries.mealEntryId))
     .where(and(...filtros))
     .orderBy(desc(symptomEntries.occurredAt));
 
@@ -87,6 +104,16 @@ async function listar(req: VercelRequest, res: VercelResponse, userId: string) {
       ...serializarSintoma(l.registro),
       profileName: l.profileName,
       profileColor: l.profileColor,
+      customKindLabel: l.customKindLabel,
+      meal: l.mealId
+        ? {
+            id: l.mealId,
+            kind: l.mealKind,
+            description: l.mealDescription,
+            occurredAt: l.mealOccurredAt,
+            hasPhoto: l.mealHasPhoto,
+          }
+        : null,
     })),
   });
 }
@@ -100,6 +127,41 @@ async function criar(req: VercelRequest, res: VercelResponse, userId: string) {
   const perfil = await perfilDaConta(body.profileId, userId);
   if (!perfil) return fail(res, 404, API_ERROR.INTERNAL_ERROR);
 
+  const ocorreu = new Date(body.occurredAt);
+
+  let tipo: { id: string; label: string } | null = null;
+  if (body.customKindId) {
+    const encontrado = await tipoPersonalizadoDaConta(body.customKindId, userId);
+    if (!encontrado) return fail(res, 404, API_ERROR.INTERNAL_ERROR);
+    if (encontrado.archivedAt) {
+      return fail(res, 400, API_ERROR.VALIDATION_ERROR, {
+        customKindId: 'Este sintoma foi removido da lista',
+      });
+    }
+    tipo = { id: encontrado.id, label: encontrado.label };
+  }
+
+  /**
+   * A refeicao suspeita precisa ser da MESMA pessoa e ANTERIOR ao sintoma:
+   * o almoco do filho nao explica a dor de barriga da mae, e o que foi comido
+   * depois nao causou o que veio antes.
+   */
+  let refeicao: Awaited<ReturnType<typeof refeicaoDaConta>> = null;
+  if (body.mealEntryId) {
+    refeicao = await refeicaoDaConta(body.mealEntryId, userId);
+    if (!refeicao) return fail(res, 404, API_ERROR.INTERNAL_ERROR);
+    if (refeicao.profileId !== perfil) {
+      return fail(res, 400, API_ERROR.VALIDATION_ERROR, {
+        mealEntryId: 'A refeição é de outra pessoa',
+      });
+    }
+    if (refeicao.occurredAt > ocorreu) {
+      return fail(res, 400, API_ERROR.VALIDATION_ERROR, {
+        mealEntryId: 'A refeição é depois do sintoma',
+      });
+    }
+  }
+
   const [criado] = await db
     .insert(symptomEntries)
     .values({
@@ -108,12 +170,32 @@ async function criar(req: VercelRequest, res: VercelResponse, userId: string) {
       intensity: body.intensity,
       // numeric exige string na escrita, como o peso em profiles.
       temperatureC: body.temperatureC == null ? null : String(body.temperatureC),
-      occurredAt: new Date(body.occurredAt),
+      occurredAt: ocorreu,
       note: body.note ?? null,
+      customKindId: tipo?.id ?? null,
+      mealEntryId: refeicao?.id ?? null,
     })
     .returning();
 
-  json(res, 201, { symptom: serializarSintoma(criado!) });
+  let meal = null;
+  if (refeicao) {
+    const [r] = await db
+      .select({
+        id: mealEntries.id,
+        kind: mealEntries.kind,
+        description: mealEntries.description,
+        occurredAt: mealEntries.occurredAt,
+        hasPhoto: isNotNull(mealEntries.photo),
+      })
+      .from(mealEntries)
+      .where(eq(mealEntries.id, refeicao.id))
+      .limit(1);
+    meal = r ?? null;
+  }
+
+  json(res, 201, {
+    symptom: { ...serializarSintoma(criado!), customKindLabel: tipo?.label ?? null, meal },
+  });
 }
 
 async function apagar(req: VercelRequest, res: VercelResponse, userId: string) {

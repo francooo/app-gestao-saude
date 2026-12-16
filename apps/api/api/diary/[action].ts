@@ -5,7 +5,9 @@ import { type AuthContext, requireAuth } from '../../src/lib/auth';
 import { fail, withErrorHandling } from '../../src/lib/http';
 
 import medicoes from '../../src/handlers/diary/medicoes';
+import refeicoes from '../../src/handlers/diary/refeicoes';
 import sintomas from '../../src/handlers/diary/sintomas';
+import sintomasPersonalizados from '../../src/handlers/diary/sintomasPersonalizados';
 
 /**
  * Os diarios: o que a pessoa SENTIU e, depois, o que ela MEDIU.
@@ -34,6 +36,10 @@ const ROTAS: Record<string, Acao> = {
   sintomas,
   // Pressao, glicemia, peso e oxigenacao: a acao que o comentario acima anunciava.
   medicoes,
+  // O que foi comido, para cruzar com os sintomas.
+  refeicoes,
+  // Os tipos de sintoma criados pela familia.
+  'sintomas-personalizados': sintomasPersonalizados,
 };
 
 export default withErrorHandling(async (req: VercelRequest, res: VercelResponse) => {

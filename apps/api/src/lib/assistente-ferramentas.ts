@@ -32,11 +32,13 @@ import { db } from '../db/client';
 import {
   appointments,
   healthMeasurements,
+  mealEntries,
   medicationDoses,
   medicationTimes,
   medications,
   professionals,
   profiles,
+  symptomCustomKinds,
   symptomEntries,
 } from '../db/schema';
 
@@ -201,7 +203,9 @@ export const FERRAMENTAS = [
         'MELHOR. Use para saber o que foi REGISTRADO — nao para concluir que ' +
         'alguem esta bem, porque nao ter registro nao e o mesmo que nao ter ' +
         'sentido. Compare os instantes devolvidos com a hora local que veio em ' +
-        'AGORA: esta ferramenta nao sabe que dia e hoje.',
+        'AGORA: esta ferramenta nao sabe que dia e hoje. Tipos criados pela ' +
+        'familia vem com o proprio nome em tipo. depois_de e a refeicao que a ' +
+        'familia marcou como suspeita: relate, sem afirmar que foi a causa.',
       parameters: {
         type: 'object',
         properties: {
@@ -211,8 +215,8 @@ export const FERRAMENTAS = [
           },
           tipo: {
             type: 'string',
-            enum: ['febre', 'dor', 'nausea', 'tosse', 'humor', 'sono'],
-            description: 'Restringe a um tipo. Sem isto, traz todos.',
+            enum: ['febre', 'dor', 'nausea', 'tosse', 'humor', 'sono', 'personalizado'],
+            description: 'Restringe a um tipo (personalizado = criados pela familia). Sem isto, traz todos.',
           },
         },
         additionalProperties: false,
@@ -247,7 +251,16 @@ export const FERRAMENTAS = [
   },
 ] as const;
 
-const TIPOS_DE_SINTOMA = ['febre', 'dor', 'nausea', 'tosse', 'humor', 'sono'];
+const TIPOS_DE_SINTOMA = ['febre', 'dor', 'nausea', 'tosse', 'humor', 'sono', 'personalizado'];
+
+const ROTULO_DA_REFEICAO: Record<string, string> = {
+  cafe: 'cafe da manha',
+  almoco: 'almoco',
+  lanche: 'lanche',
+  jantar: 'jantar',
+  ceia: 'ceia',
+  outro: 'refeicao',
+};
 
 /**
  * O diario de sintomas da familia, ou de uma pessoa.
@@ -283,9 +296,15 @@ async function listarSintomas(userId: string, args: { pessoa?: string; tipo?: st
       temperatura: symptomEntries.temperatureC,
       quando: symptomEntries.occurredAt,
       observacoes: symptomEntries.note,
+      nomeDoTipo: symptomCustomKinds.label,
+      refeicaoTipo: mealEntries.kind,
+      refeicaoDescricao: mealEntries.description,
+      refeicaoQuando: mealEntries.occurredAt,
     })
     .from(symptomEntries)
     .innerJoin(profiles, eq(profiles.id, symptomEntries.profileId))
+    .leftJoin(symptomCustomKinds, eq(symptomCustomKinds.id, symptomEntries.customKindId))
+    .leftJoin(mealEntries, eq(mealEntries.id, symptomEntries.mealEntryId))
     .where(and(...filtros))
     .orderBy(desc(symptomEntries.occurredAt))
     .limit(MAXIMO_SINTOMAS);
@@ -308,13 +327,20 @@ async function listarSintomas(userId: string, args: { pessoa?: string; tipo?: st
   return {
     sintomas: linhas.map((l) => ({
       pessoa: l.pessoa,
-      tipo: l.tipo,
+      tipo: l.tipo === 'personalizado' ? l.nomeDoTipo ?? 'outro' : l.tipo,
       // Numero puro, sem traduzir para palavra: inventar "moderada" para o 3
       // seria o servidor opinando sobre uma escala cujo rotulo e da tela.
       intensidade: l.intensidade,
       temperatura_c: l.temperatura == null ? null : Number(l.temperatura),
       quando: l.quando.toISOString(),
       observacoes: l.observacoes,
+      depois_de: l.refeicaoQuando
+        ? {
+            refeicao: ROTULO_DA_REFEICAO[l.refeicaoTipo ?? ''] ?? 'refeicao',
+            o_que_comeu: l.refeicaoDescricao,
+            quando: l.refeicaoQuando.toISOString(),
+          }
+        : null,
     })),
     janela_dias: DIAS_DE_SINTOMA,
     aviso: `Esta lista cobre os ultimos ${DIAS_DE_SINTOMA} dias. Um sintoma que nao aparece aqui pode simplesmente nao ter sido anotado.`,

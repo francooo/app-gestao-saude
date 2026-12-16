@@ -20,7 +20,7 @@ const config: ExpoConfig = {
    * no mesmo commit em que ela muda.
    */
   // 0.3.0: expo-print e expo-sharing (relatorio para o medico).
-  version: '0.4.0',
+  version: '0.5.0',
   orientation: 'portrait',
   scheme: 'gestaosaude',
   userInterfaceStyle: 'light',
@@ -95,6 +95,14 @@ const config: ExpoConfig = {
         locationWhenInUsePermission:
           'O aplicativo usa sua localização apenas para mostrar a distância até os consultórios dos seus médicos.',
         isAndroidBackgroundLocationEnabled: false,
+      },
+    ],
+    [
+      'expo-local-authentication',
+      {
+        // "Entrar com a digital" (Ajustes). O texto e o do Face ID no iOS; no
+        // Android a biometria nao pede texto de permissao.
+        faceIDPermission: 'Use o Face ID para entrar no Gestão Saúde.',
       },
     ],
     [

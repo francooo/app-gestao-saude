@@ -4,9 +4,11 @@ import { db } from '../db/client';
 import {
   appointments,
   healthMeasurements,
+  mealEntries,
   medicationDoses,
   medications,
   profiles,
+  symptomCustomKinds,
   symptomEntries,
 } from '../db/schema';
 
@@ -67,6 +69,36 @@ export async function sintomaDaConta(symptomId: string, userId: string) {
     .limit(1);
 
   return linha?.id ?? null;
+}
+
+/** Confirma que a refeicao pertence a um perfil da conta. Devolve pessoa e instante. */
+export async function refeicaoDaConta(mealId: string, userId: string) {
+  const [linha] = await db
+    .select({
+      id: mealEntries.id,
+      profileId: mealEntries.profileId,
+      occurredAt: mealEntries.occurredAt,
+    })
+    .from(mealEntries)
+    .innerJoin(profiles, eq(profiles.id, mealEntries.profileId))
+    .where(and(eq(mealEntries.id, mealId), eq(profiles.userId, userId)))
+    .limit(1);
+
+  return linha ?? null;
+}
+
+/**
+ * Confirma que o sintoma personalizado e da conta. Devolve tambem os
+ * arquivados: um registro antigo continua apontando para eles.
+ */
+export async function tipoPersonalizadoDaConta(kindId: string, userId: string) {
+  const [linha] = await db
+    .select()
+    .from(symptomCustomKinds)
+    .where(and(eq(symptomCustomKinds.id, kindId), eq(symptomCustomKinds.userId, userId)))
+    .limit(1);
+
+  return linha ?? null;
 }
 
 /** Confirma que o medicamento pertence a um perfil da conta. */

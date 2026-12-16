@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { healthApi, type AssistantMessage } from '@gestao/shared/api/health';
 import { montarContexto } from '@gestao/shared/lib/contextoDeSaude';
 import { limparMarkdown } from '@gestao/shared/lib/textoDoAssistente';
-import { descricaoDoRegistro, momentoDoRegistro, tipoDe } from '@gestao/shared/lib/diarioDeSintomas';
+import { descricaoDoRegistro, momentoDoRegistro, tipoDoRegistro } from '@gestao/shared/lib/diarioDeSintomas';
 import { addDays, endOfDay, startOfDay, subDays } from 'date-fns';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link } from 'react-router';
@@ -279,10 +279,10 @@ export function Assistente() {
                   <li key={r.id}>
                     <Link to="/sintomas" className={estilos.recente}>
                       <span className={estilos.recenteIcone} aria-hidden="true">
-                        <Icone nome={tipoDe(r.kind)?.icone ?? 'activity'} size={22} />
+                        <Icone nome={tipoDoRegistro(r)?.icone ?? 'activity'} size={22} />
                       </span>
                       <span className={estilos.recenteTextos}>
-                        <span className={estilos.recenteTitulo}>{tipoDe(r.kind)?.rotulo ?? 'Sintoma'}</span>
+                        <span className={estilos.recenteTitulo}>{tipoDoRegistro(r)?.rotulo ?? 'Sintoma'}</span>
                         <span className={estilos.recenteApoio}>
                           {momentoDoRegistro(r, new Date())} · {descricaoDoRegistro(r)}
                         </span>

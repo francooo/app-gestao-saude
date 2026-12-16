@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { healthApi, type SymptomEntry, type SymptomKind } from '@gestao/shared/api/health';
+import { healthApi, type CustomSymptomKind, type SymptomEntry } from '@gestao/shared/api/health';
 import {
   barrasDaJanela,
   descricaoDoGrafico,
@@ -9,9 +9,13 @@ import {
   momentoDoRegistro,
   momentoEscolhido,
   quantosNaJanela,
+  refeicaoCurta,
+  refeicoesAntesDe,
   tipoDe,
+  tipoPersonalizado,
   TIPOS_DE_SINTOMA,
   type Barra,
+  type DefinicaoDeTipo,
 } from '@gestao/shared/lib/diarioDeSintomas';
 import { hora } from '@gestao/shared/lib/posologia';
 import { endOfDay, startOfDay, subDays } from 'date-fns';
@@ -32,12 +36,18 @@ import { ScreenHeader } from '@/ui/ScreenHeader';
 import { SectionHeader } from '@/ui/SectionHeader';
 import { SurfaceCard } from '@/ui/SurfaceCard';
 
+import { DiarioDeRefeicoes, MiniaturaDeRefeicao } from './DiarioDeRefeicoes';
 import estilos from './Sintomas.module.css';
 
 /** Quantos registros a linha do tempo mostra antes de "Ver historico completo". */
 const VISIVEIS = 5;
 const DIAS = 7;
 const DEGRAUS = [1, 2, 3, 4, 5] as const;
+
+/** Chave de selecao: a chave do tipo fixo, ou `p:<id>` para um personalizado. */
+function chaveDe(t: DefinicaoDeTipo): string {
+  return t.customKindId ? `p:${t.customKindId}` : t.chave;
+}
 
 /**
  * Diario de sintomas (/sintomas).
@@ -70,8 +80,34 @@ export function Sintomas() {
   });
   const registros = historico.data ?? [];
 
+  const personalizadosQ = useQuery({
+    queryKey: CHAVES.sintomasPersonalizados,
+    queryFn: () => healthApi.listCustomSymptomKinds(),
+  });
+  const personalizados = personalizadosQ.data ?? [];
+
+  // As refeicoes da pessoa, para o "Comeu algo antes?". A mesma chave da aba
+  // de refeicoes: registrar uma la aparece aqui sem nova busca.
+  const refeicoesQ = useQuery({
+    queryKey: CHAVES.refeicoes(perfilId),
+    queryFn: () =>
+      healthApi.listMeals({
+        profileId: perfilId!,
+        from: new Date(Date.now() - 29 * 24 * 60 * 60 * 1000),
+        to: new Date(),
+      }),
+    enabled: Boolean(perfilId),
+  });
+  const refeicoes = refeicoesQ.data ?? [];
+
+  const [aba, setAba] = useState<'sintomas' | 'refeicoes'>('sintomas');
   const [todos, setTodos] = useState(false);
-  const [tipo, setTipo] = useState<SymptomKind | null>(null);
+  /** O tipo escolhido: chave fixa ('febre') ou `p:<id>` de um personalizado. */
+  const [tipo, setTipo] = useState<string | null>(null);
+  const [refeicaoId, setRefeicaoId] = useState<string | null>(null);
+  const [novoAberto, setNovoAberto] = useState(false);
+  const [novoNome, setNovoNome] = useState('');
+  const [criandoTipo, setCriandoTipo] = useState(false);
   const [intensidade, setIntensidade] = useState<number | null>(null);
   const [temperatura, setTemperatura] = useState('');
   const [dia, setDia] = useState<'hoje' | 'ontem'>('hoje');
@@ -89,9 +125,10 @@ export function Sintomas() {
     anterior.current = perfilId;
     setTodos(false);
     setSalvoAs(null);
+    setRefeicaoId(null);
   }, [perfilId]);
 
-  function escolherTipo(novo: SymptomKind) {
+  function escolherTipo(novo: string) {
     // Clicar de novo NAO desmarca: desmarcar jogaria fora a escala e a
     // observacao ja digitadas.
     if (novo === tipo) return;
@@ -101,7 +138,52 @@ export function Sintomas() {
     if (novo !== 'febre') setTemperatura('');
   }
 
-  const definicao = tipo ? tipoDe(tipo) : null;
+  const tiposPersonalizados = personalizados.map(tipoPersonalizado);
+  const definicao: DefinicaoDeTipo | null = !tipo
+    ? null
+    : tipo.startsWith('p:')
+      ? (tiposPersonalizados.find((t) => chaveDe(t) === tipo) ?? null)
+      : tipoDe(tipo);
+
+  async function criarTipo(e: FormEvent) {
+    e.preventDefault();
+    const nome = novoNome.trim();
+    if (!nome) return;
+    setCriandoTipo(true);
+    try {
+      const criado = await healthApi.createCustomSymptomKind(nome);
+      queryClient.setQueryData<CustomSymptomKind[]>(CHAVES.sintomasPersonalizados, (atual) =>
+        (atual ?? []).some((k) => k.id === criado.id) ? atual : [...(atual ?? []), criado],
+      );
+      setNovoAberto(false);
+      setNovoNome('');
+      escolherTipo(`p:${criado.id}`);
+    } catch (erro) {
+      void avisar('Não consegui criar', mensagemDoErro(erro));
+    } finally {
+      setCriandoTipo(false);
+    }
+  }
+
+  async function removerTipo(t: DefinicaoDeTipo) {
+    if (!t.customKindId) return;
+    const id = t.customKindId;
+    const ok = await confirmar(
+      `Remover "${t.rotulo}" da lista?`,
+      'Os registros já feitos continuam no histórico.',
+      'Remover',
+    );
+    if (!ok) return;
+    try {
+      await healthApi.archiveCustomSymptomKind(id);
+      queryClient.setQueryData<CustomSymptomKind[]>(CHAVES.sintomasPersonalizados, (atual) =>
+        (atual ?? []).filter((k) => k.id !== id),
+      );
+      if (tipo === `p:${id}`) setTipo(null);
+    } catch (erro) {
+      void avisar('Não consegui remover', mensagemDoErro(erro));
+    }
+  }
 
   const temperaturaNumero = Number(temperatura.replace(',', '.'));
   const temTemperatura = temperatura.trim() !== '';
@@ -125,16 +207,23 @@ export function Sintomas() {
       : undefined;
 
   const podeSalvar =
-    !!perfilId && !!tipo && intensidade != null && !erroDaTemperatura && !erroDoHorario;
+    !!perfilId && !!definicao && intensidade != null && !erroDaTemperatura && !erroDoHorario;
+
+  // "Comeu algo antes?": as refeicoes da pessoa nas horas anteriores ao sintoma.
+  const suspeitas =
+    perfilId && definicao ? refeicoesAntesDe(quando ?? agora, perfilId, refeicoes) : [];
+  const refeicaoMarcada = suspeitas.some((m) => m.id === refeicaoId) ? refeicaoId : null;
 
   async function salvar(e: FormEvent) {
     e.preventDefault();
-    if (!podeSalvar || !quando || !tipo || intensidade == null || !perfilId) return;
+    if (!podeSalvar || !quando || !definicao || intensidade == null || !perfilId) return;
     setSalvando(true);
     try {
       const criado = await healthApi.createSymptom({
         profileId: perfilId,
-        kind: tipo,
+        kind: definicao.chave,
+        customKindId: definicao.customKindId ?? null,
+        mealEntryId: refeicaoMarcada,
         intensity: intensidade,
         occurredAt: quando.toISOString(),
         temperatureC: tipo === 'febre' && temTemperatura ? temperaturaNumero : null,
@@ -145,6 +234,7 @@ export function Sintomas() {
       setIntensidade(null);
       setTemperatura('');
       setNota('');
+      setRefeicaoId(null);
       setDia('hoje');
       setHorario(hora(new Date()));
       setSalvoAs(hora(quando));
@@ -200,39 +290,124 @@ export function Sintomas() {
           </Aviso>
         </div>
       ) : (
+        <>
+        <AvisoDoTitular />
+        <div className={estilos.abas} role="tablist" aria-label="Diário">
+          {(
+            [
+              ['sintomas', 'Sintomas', 'activity'],
+              ['refeicoes', 'Refeições', 'coffee'],
+            ] as const
+          ).map(([chaveDaAba, rotulo, icone]) => (
+            <button
+              key={chaveDaAba}
+              type="button"
+              role="tab"
+              aria-selected={aba === chaveDaAba}
+              className={estilos.aba}
+              onClick={() => setAba(chaveDaAba)}
+            >
+              <Icone nome={icone} size={16} />
+              {rotulo}
+            </button>
+          ))}
+        </div>
+
+        {aba === 'refeicoes' && perfilId ? (
+          <DiarioDeRefeicoes perfilId={perfilId} />
+        ) : (
         <div className={estilos.colunas}>
           <div className={estilos.coluna}>
-            <AvisoDoTitular />
-
             <SurfaceCard className={estilos.bloco}>
               <h2 className={estilos.blocoTitulo} id="sintomas-tipo">
                 Como você está se sentindo hoje?
               </h2>
 
               <div className={estilos.grade} role="radiogroup" aria-labelledby="sintomas-tipo">
-                {TIPOS_DE_SINTOMA.map((t) => {
-                  const ativo = t.chave === tipo;
+                {[...TIPOS_DE_SINTOMA, ...tiposPersonalizados].map((t) => {
+                  const chaveDoTipo = chaveDe(t);
+                  const ativo = chaveDoTipo === tipo;
                   return (
-                    <button
-                      key={t.chave}
-                      type="button"
-                      role="radio"
-                      aria-checked={ativo}
-                      className={estilos.item}
-                      onClick={() => escolherTipo(t.chave)}
-                    >
-                      {/* A cor carrega SELECAO, nao categoria: o icone e o
-                          rotulo ja identificam o tipo. */}
-                      <span className={estilos.circulo}>
-                        <Icone nome={t.icone} size={24} />
-                      </span>
-                      {t.rotulo}
-                    </button>
+                    <div key={chaveDoTipo} className={estilos.itemCaixa}>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={ativo}
+                        className={estilos.item}
+                        onClick={() => escolherTipo(chaveDoTipo)}
+                      >
+                        {/* A cor carrega SELECAO, nao categoria: o icone e o
+                            rotulo ja identificam o tipo. */}
+                        <span className={estilos.circulo}>
+                          <Icone nome={t.icone} size={24} />
+                        </span>
+                        {t.rotulo}
+                      </button>
+                      {t.customKindId ? (
+                        <button
+                          type="button"
+                          className={estilos.removerTipo}
+                          onClick={() => void removerTipo(t)}
+                          aria-label={`Remover ${t.rotulo} da lista`}
+                          title="Remover da lista"
+                        >
+                          <Icone nome="x" size={12} />
+                        </button>
+                      ) : null}
+                    </div>
                   );
                 })}
+                <button
+                  type="button"
+                  className={estilos.item}
+                  onClick={() => setNovoAberto(true)}
+                  aria-expanded={novoAberto}
+                >
+                  <span className={`${estilos.circulo} ${estilos.circuloNovo}`}>
+                    <Icone nome="plus" size={24} />
+                  </span>
+                  Novo
+                </button>
               </div>
 
-              {!tipo ? <p className={estilos.apoio}>Escolha o que você quer anotar.</p> : null}
+              {novoAberto ? (
+                <form className={estilos.novo} onSubmit={(e) => void criarTipo(e)} noValidate>
+                  <FormField
+                    label="Nome do novo sintoma"
+                    value={novoNome}
+                    onChangeText={setNovoNome}
+                    placeholder="Ex.: dor de barriga, tontura"
+                    maxLength={40}
+                    autoFocus
+                    hint="Ele fica na lista para os próximos registros da família."
+                    readOnly={criandoTipo}
+                  />
+                  <div className={estilos.novoAcoes}>
+                    <PrimaryButton
+                      title="Criar e usar"
+                      type="submit"
+                      loading={criandoTipo}
+                      disabled={!novoNome.trim() || criandoTipo}
+                    />
+                    <button
+                      type="button"
+                      className={estilos.cancelar}
+                      onClick={() => {
+                        setNovoAberto(false);
+                        setNovoNome('');
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+
+              {!tipo && !novoAberto ? (
+                <p className={estilos.apoio}>
+                  Escolha o que você quer anotar. Não achou? Clique em “Novo”.
+                </p>
+              ) : null}
             </SurfaceCard>
 
             {definicao ? (
@@ -333,6 +508,38 @@ export function Sintomas() {
                     />
                   ) : null}
 
+                  {suspeitas.length > 0 ? (
+                    <fieldset className={estilos.suspeitas}>
+                      <legend className={estilos.rotulo}>Comeu algo antes?</legend>
+                      <p className={estilos.apoioSuspeitas}>
+                        Refeições das 6 horas anteriores. Marque se acha que tem relação.
+                      </p>
+                      {suspeitas.map((m) => {
+                        const marcada = m.id === refeicaoMarcada;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={marcada}
+                            className={estilos.suspeita}
+                            onClick={() => {
+                              setRefeicaoId(marcada ? null : m.id);
+                              setSalvoAs(null);
+                            }}
+                          >
+                            <MiniaturaDeRefeicao meal={m} size={44} />
+                            <span className={estilos.suspeitaTextos}>
+                              <span className={estilos.suspeitaTitulo}>{refeicaoCurta(m)}</span>
+                              <span className={estilos.suspeitaDescricao}>{m.description}</span>
+                            </span>
+                            <Icone nome={marcada ? 'check-circle' : 'circle'} size={22} />
+                          </button>
+                        );
+                      })}
+                    </fieldset>
+                  ) : null}
+
                   <FormField
                     label="Observações"
                     value={nota}
@@ -412,6 +619,11 @@ export function Sintomas() {
                       <div className={estilos.registroTextos}>
                         <p className={estilos.registroQuando}>{momentoDoRegistro(r, agora)}</p>
                         <p className={estilos.registroDescricao}>{descricaoDoRegistro(r)}</p>
+                        {r.meal ? (
+                          <p className={estilos.registroRefeicao}>
+                            depois de: {refeicaoCurta(r.meal)} · {r.meal.description}
+                          </p>
+                        ) : null}
                         {r.note ? <p className={estilos.registroNota}>{r.note}</p> : null}
                       </div>
                       <button
@@ -436,6 +648,8 @@ export function Sintomas() {
             )}
           </div>
         </div>
+        )}
+        </>
       )}
     </Pagina>
   );

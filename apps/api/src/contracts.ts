@@ -773,7 +773,16 @@ export const assistantAskSchema = z.object({
 // que.
 // ---------------------------------------------------------------------------
 
-export const symptomKindValues = ['febre', 'dor', 'nausea', 'tosse', 'humor', 'sono'] as const;
+export const symptomKindValues = [
+  'febre',
+  'dor',
+  'nausea',
+  'tosse',
+  'humor',
+  'sono',
+  // Tipo criado pela familia: o nome vem de customKindId (symptom_custom_kinds).
+  'personalizado',
+] as const;
 
 /**
  * Um registro do diario.
@@ -792,8 +801,22 @@ export const symptomEntryInputSchema = z
     occurredAt: z.iso.datetime({ offset: true, message: 'Data ou hora inválida' }),
     temperatureC: z.number().min(30).max(45).optional().nullable(),
     note: z.string().trim().max(500).optional().nullable(),
+    /** Obrigatorio quando kind = 'personalizado', e so nele. */
+    customKindId: z.uuid().optional().nullable(),
+    /** A refeicao marcada como suspeita ("comeu algo antes?"). */
+    mealEntryId: z.uuid().optional().nullable(),
   })
   .superRefine((valor, ctx) => {
+    if (valor.kind === 'personalizado' && !valor.customKindId) {
+      ctx.addIssue({ code: 'custom', path: ['customKindId'], message: 'Escolha o sintoma' });
+    }
+    if (valor.kind !== 'personalizado' && valor.customKindId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['customKindId'],
+        message: 'Só um sintoma personalizado tem nome próprio',
+      });
+    }
     /**
      * Temperatura so existe em febre, e o servidor RECUSA em vez de ignorar.
      *
@@ -815,6 +838,12 @@ export const symptomQuerySchema = z.object({
   profileId: z.uuid().optional(),
   from: z.iso.datetime({ offset: true }),
   to: z.iso.datetime({ offset: true }),
+  /**
+   * '2' = o cliente conhece o tipo 'personalizado' e os campos novos. O app
+   * 0.4.0 valida `kind` com a lista fechada dos seis e quebraria a tela ao
+   * receber um personalizado; sem este parametro, eles ficam de fora.
+   */
+  versao: z.string().optional(),
 });
 
 /**
@@ -825,6 +854,52 @@ export const symptomQuerySchema = z.object({
  * acontece hoje em /api/appointments/abc.
  */
 export const symptomIdQuerySchema = z.object({ id: z.uuid() });
+
+/** Nome de um sintoma criado pela familia ("Dor de barriga"). */
+export const customSymptomKindInputSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(1, { message: 'Dê um nome ao sintoma' })
+    .max(40, { message: 'Use até 40 caracteres' }),
+});
+
+// ---------------------------------------------------------------------------
+// Diario de refeicoes
+//
+// Existe para cruzar com os sintomas: a tela de sintoma sugere as refeicoes
+// das horas anteriores, e o vinculo vai em symptom_entries.meal_entry_id.
+// ---------------------------------------------------------------------------
+
+export const mealKindValues = ['cafe', 'almoco', 'lanche', 'jantar', 'ceia', 'outro'] as const;
+
+/** Foto da refeicao: JPEG reduzido (~640 px) pelo aparelho, como as outras fotos. */
+export const mealPhotoSchema = z
+  .string()
+  .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/, { message: 'Foto inválida' })
+  .max(150_000, { message: 'Foto grande demais' });
+
+export const mealEntryInputSchema = z.object({
+  profileId: z.uuid({ message: 'Escolha de quem é a refeição' }),
+  kind: z.enum(mealKindValues),
+  description: z
+    .string()
+    .trim()
+    .min(1, { message: 'Conte o que foi comido' })
+    .max(300, { message: 'Use até 300 caracteres' }),
+  photo: mealPhotoSchema.optional().nullable(),
+  occurredAt: z.iso.datetime({ offset: true, message: 'Data ou hora inválida' }),
+  note: z.string().trim().max(500).optional().nullable(),
+});
+
+export const mealQuerySchema = z.object({
+  profileId: z.uuid().optional(),
+  from: z.iso.datetime({ offset: true }),
+  to: z.iso.datetime({ offset: true }),
+});
+
+/** `foto=1` devolve a foto de UMA refeicao; a listagem nunca traz as fotos. */
+export const mealIdQuerySchema = z.object({ id: z.uuid(), foto: z.string().optional() });
 
 // ---------------------------------------------------------------------------
 // Diario de medicoes (pressao, glicemia, peso, oxigenacao)

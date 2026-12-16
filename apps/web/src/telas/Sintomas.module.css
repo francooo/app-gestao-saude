@@ -381,3 +381,178 @@
   line-height: 1.4;
   color: var(--cor-text-secondary);
 }
+
+/* --- Abas Sintomas | Refeicoes --- */
+
+.abas {
+  display: flex;
+  gap: var(--espaco-xs);
+  max-width: 420px;
+  margin-top: var(--espaco-lg);
+  padding: var(--espaco-xs);
+  border-radius: var(--raio-pill);
+  background: var(--cor-surface-card);
+}
+
+.aba {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--espaco-sm);
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--raio-pill);
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--cor-section-title);
+}
+
+.aba:hover {
+  background: var(--cor-chip-more);
+}
+
+.aba[aria-selected='true'] {
+  background: var(--cor-accent-green);
+  color: var(--cor-on-accent);
+}
+
+/* --- Sintomas criados pela familia --- */
+
+.itemCaixa {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.itemCaixa > .item {
+  flex: 1;
+}
+
+.removerTipo {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--cor-chip-more);
+  color: var(--cor-text-secondary);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.itemCaixa:hover .removerTipo,
+.removerTipo:focus-visible {
+  opacity: 1;
+}
+
+/* Toque nao tem hover: no celular o "x" fica sempre visivel. */
+@media (hover: none) {
+  .removerTipo {
+    opacity: 1;
+  }
+}
+
+.removerTipo:hover {
+  color: var(--cor-text-error);
+}
+
+.circuloNovo {
+  border: 1.5px dashed var(--cor-accent-green);
+  background: var(--cor-on-accent);
+  color: var(--cor-accent-green);
+}
+
+.novo {
+  margin-top: var(--espaco-lg);
+}
+
+.novoAcoes {
+  display: flex;
+  align-items: center;
+  gap: var(--espaco-md);
+}
+
+.cancelar {
+  min-height: 44px;
+  padding: 0 var(--espaco-lg);
+  border: 0;
+  border-radius: var(--raio-pill);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cor-accent-green);
+}
+
+/* --- Comeu algo antes? --- */
+
+.suspeitas {
+  margin: 0 0 var(--espaco-lg);
+  padding: 0;
+  border: 0;
+}
+
+.apoioSuspeitas {
+  margin-bottom: var(--espaco-sm);
+  font-size: 13px;
+  color: var(--cor-text-secondary);
+}
+
+.suspeita {
+  display: flex;
+  align-items: center;
+  gap: var(--espaco-md);
+  width: 100%;
+  margin-bottom: var(--espaco-xs);
+  padding: var(--espaco-sm);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--cor-text-placeholder);
+  text-align: left;
+}
+
+.suspeita:hover {
+  background: var(--cor-chip-more);
+}
+
+.suspeita[aria-checked='true'] {
+  border-color: var(--cor-accent-green);
+  background: var(--cor-on-accent);
+  color: var(--cor-accent-green);
+}
+
+.suspeitaTextos {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.suspeitaTitulo {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cor-section-title);
+}
+
+.suspeitaDescricao {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--cor-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.registroRefeicao {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cor-accent-green);
+  overflow-wrap: anywhere;
+}

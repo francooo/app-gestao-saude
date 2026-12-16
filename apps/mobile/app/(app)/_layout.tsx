@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
 import { AberturaPorNotificacao } from '@/components/AberturaPorNotificacao';
 import { Icone, ICONES } from '@/components/Icone';
+import { TravaBiometrica } from '@/components/TravaBiometrica';
 import { AvisosProvider } from '@/lib/avisosContext';
 import { colors, fonts, radii } from '@/theme';
 
@@ -24,6 +25,8 @@ export default function AppLayout() {
    * montar isso antes de haver sessao dispararia quatro requisicoes com 401.
    */
   return (
+    // A trava pela digital cobre tudo da area logada (ver TravaBiometrica).
+    <TravaBiometrica>
     <AvisosProvider>
     <AberturaPorNotificacao />
     <Tabs
@@ -190,6 +193,7 @@ export default function AppLayout() {
       />
     </Tabs>
     </AvisosProvider>
+    </TravaBiometrica>
   );
 }
 

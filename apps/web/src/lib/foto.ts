@@ -107,9 +107,31 @@ function prepararQuadrado(imagem: ImageBitmap | HTMLImageElement): string | null
 }
 
 function prepararDocumento(imagem: Fonte): string | null {
+  return prepararPeloMaiorLado(
+    imagem,
+    [LADO_DOCUMENTO, LADO_DOCUMENTO_REDUZIDO],
+    TETO_DOCUMENTO,
+    QUALIDADES_DOCUMENTO,
+  );
+}
+
+/**
+ * Refeicao: o prato so precisa ser reconhecivel. 640 px e ~90 KB, porque sao
+ * ate tres por dia por pessoa guardadas no banco (o servidor aceita 150 000).
+ */
+function prepararRefeicao(imagem: Fonte): string | null {
+  return prepararPeloMaiorLado(imagem, [640, 480], 120_000, [0.6, 0.45, 0.35]);
+}
+
+function prepararPeloMaiorLado(
+  imagem: Fonte,
+  lados: number[],
+  teto: number,
+  qualidades: number[],
+): string | null {
   const maior = Math.max(imagem.width, imagem.height);
   if (maior <= 0) return null;
-  for (const alvo of [LADO_DOCUMENTO, LADO_DOCUMENTO_REDUZIDO]) {
+  for (const alvo of lados) {
     const escala = Math.min(1, alvo / maior);
     const canvas = desenhar(imagem, {
       sx: 0,
@@ -119,7 +141,7 @@ function prepararDocumento(imagem: Fonte): string | null {
       w: Math.round(imagem.width * escala),
       h: Math.round(imagem.height * escala),
     });
-    const cabe = canvas && comprimirAte(canvas, TETO_DOCUMENTO, QUALIDADES_DOCUMENTO);
+    const cabe = canvas && comprimirAte(canvas, teto, qualidades);
     if (cabe) return cabe;
   }
   return null;
@@ -147,6 +169,11 @@ export function escolherFoto(opcoes?: { camera?: boolean }): Promise<ResultadoFo
 /** Receita ou caixa: ate 1280 px no lado maior. Chame direto do clique. */
 export function escolherFotoDeDocumento(opcoes?: { camera?: boolean }): Promise<ResultadoFoto> {
   return escolher(opcoes?.camera ?? false, prepararDocumento);
+}
+
+/** Foto da refeicao: ate 640 px no lado maior. Chame direto do clique. */
+export function escolherFotoDeRefeicao(opcoes?: { camera?: boolean }): Promise<ResultadoFoto> {
+  return escolher(opcoes?.camera ?? false, prepararRefeicao);
 }
 
 /**
